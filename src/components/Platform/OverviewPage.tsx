@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Building2, Contact, GraduationCap, House, Truck } from 'lucide-react';
+import { ArrowRight, Building2, Calculator, Contact, GraduationCap, House, Truck } from 'lucide-react';
 import { Button, Card, PageHeader } from '../UI';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import { ConsoleStat } from './ConsoleStat';
@@ -11,11 +11,15 @@ import { activeWithin, schoolsNeedingAttention } from '../../lib/consoleAnalytic
 import { fleetProblem, fleetTotals, listFleetCompanies, type FleetProblem, type FleetTotals } from '../../lib/platformFleet';
 import { crmProblem, crmTotals, listCrmOrganisations, type CrmProblem, type CrmTotals } from '../../lib/platformCrm';
 import { listPropertyWorkspaces, propertyProblem, propertyTotals, type PropertyProblem, type PropertyTotals } from '../../lib/platformProperty';
+import {
+  accountingProblem, accountingTotals, listAccountingOrganisations, type AccountingProblem, type AccountingTotals,
+} from '../../lib/platformAccounting';
 import { useConsoleBadge } from '../Console/consoleBadges';
 import { attentionLabel } from '../../lib/hrRequests';
 
 // The console's home (/platform/overview): one card per product, with its headline numbers and links to its pages.
-// Each product loads on its own, so Schools, Fleet, CRM or Property being unreachable (or not connected) never hides another. Any role.
+// Each product loads on its own, so Schools, Fleet, CRM, Property or Accounting being unreachable (or not connected) never
+// hides another. Any role.
 
 type HrState = { totals: OrganisationTotals } | { error: string } | null;
 interface SchoolNumbers {
@@ -33,6 +37,8 @@ type FleetState = { totals: FleetTotals; platformOk: boolean } | { problem: Flee
 type CrmState = { totals: CrmTotals; platformOk: boolean } | { problem: CrmProblem; message: string } | null;
 /** platformOk: whether the platform's statuses came with Property's list (without them the suspended count is Property's own) */
 type PropertyState = { totals: PropertyTotals; platformOk: boolean } | { problem: PropertyProblem; message: string } | null;
+/** platformOk: whether the platform's statuses came with Accounting's list (without them the suspended count is Accounting's own) */
+type AccountingState = { totals: AccountingTotals; platformOk: boolean } | { problem: AccountingProblem; message: string } | null;
 
 const n = (v: number) => v.toLocaleString('en-KE');
 
@@ -67,6 +73,7 @@ export default function OverviewPage() {
   const [fleet, setFleet] = useState<FleetState>(null);
   const [crm, setCrm] = useState<CrmState>(null);
   const [property, setProperty] = useState<PropertyState>(null);
+  const [accounting, setAccounting] = useState<AccountingState>(null);
 
   useEffect(() => {
     void myPlatformRole().then(setRole);
@@ -129,6 +136,16 @@ export default function OverviewPage() {
     }
   }, []);
 
+  const loadAccounting = useCallback(async () => {
+    setAccounting(null);
+    try {
+      const { organizations, platform } = await listAccountingOrganisations();
+      setAccounting({ totals: accountingTotals(organizations), platformOk: platform.ok });
+    } catch (err) {
+      setAccounting({ problem: accountingProblem(err), message: err instanceof Error ? err.message : 'Could not load Figbloom Accounting.' });
+    }
+  }, []);
+
   useEffect(() => {
     if (!role) return;
     void loadHr();
@@ -136,7 +153,8 @@ export default function OverviewPage() {
     void loadFleet();
     void loadCrm();
     void loadProperty();
-  }, [role, loadHr, loadSchools, loadFleet, loadCrm, loadProperty]);
+    void loadAccounting();
+  }, [role, loadHr, loadSchools, loadFleet, loadCrm, loadProperty, loadAccounting]);
 
   // the console menu's badges, from what this page loads anyway
   useConsoleBadge('/platform/organisations', hr && 'totals' in hr ? hr.totals.by_status.pending : null, (c) => `${c} waiting for approval`);
@@ -313,6 +331,37 @@ export default function OverviewPage() {
                 sub={property.totals.deactivated ? `${n(property.totals.deactivated)} deactivated by their owner` : undefined} />
               <ConsoleStat label="Suspended" value={n(property.totals.suspended)}
                 sub={property.platformOk ? undefined : "as Property reports it: the platform couldn't be read"} />
+            </div>
+          )}
+        </ProductCard>
+
+        <ProductCard title="Figbloom Accounting" icon={<Calculator className="w-4 h-4" />} mark="bg-status-info-tint text-status-info"
+          links={[{ label: 'Organisations', to: '/platform/accounting/organisations' }]}>
+          {!accounting ? (
+            <FigbloomLoader label="Loading Figbloom Accounting" size={40} />
+          ) : 'problem' in accounting ? (
+            <div>
+              <p className="text-xs font-semibold text-ink">
+                {accounting.problem === 'not_connected'
+                  ? "Accounting isn't connected to the console yet"
+                  : accounting.problem === 'unavailable'
+                    ? "Figbloom Accounting didn't answer"
+                    : 'Could not load Figbloom Accounting'}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {accounting.problem === 'not_connected'
+                  ? 'The console needs ACCOUNTING_PLATFORM_URL and ACCOUNTING_PLATFORM_SECRET. The other products work as usual.'
+                  : accounting.message}
+              </p>
+              {accounting.problem !== 'not_connected' && (
+                <div className="mt-2"><Button variant="secondary" onClick={() => void loadAccounting()}>Try again</Button></div>
+              )}
+            </div>
+          ) : (
+            <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+              <ConsoleStat label="Organisations" value={n(accounting.totals.organisations)} sub={`${n(accounting.totals.active)} active`} />
+              <ConsoleStat label="Suspended" value={n(accounting.totals.suspended)}
+                sub={accounting.platformOk ? undefined : "as Accounting reports it: the platform couldn't be read"} />
             </div>
           )}
         </ProductCard>
