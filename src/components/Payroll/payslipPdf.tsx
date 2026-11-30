@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import html2pdf from "html2pdf.js";
 import { PayslipDocument } from "./PayrollPayslipModal";
+import { PAYSLIP_PAGEBREAK } from "../../lib/payslipPageBreak";
 import { loadPayslipExtras, type PayslipExtras } from "../../lib/payslipExtras";
 
 // A payslip as a PDF file (FIG-732), made the same way as the payslip's "Download PDF" button (html2pdf of the
@@ -21,6 +22,7 @@ const randomOwnerPassword = () => {
 export function payslipPdfOptions(record: any, password?: string | null) {
   return {
     margin: 0.5,
+    pagebreak: PAYSLIP_PAGEBREAK,
     filename: `payslip_${record?.employee_id ?? ""}_${record?.pay_period ?? ""}.pdf`,
     image: { type: "jpeg", quality: 0.98 },
     // windowWidth lays the copy out as on a desktop screen, so a PDF downloaded on a phone keeps the desktop layout

@@ -15,6 +15,10 @@ describe('payslip PDF options', () => {
     expect(o.jsPDF).not.toHaveProperty('encryption');
   });
 
+  it('never starts a new page inside a payslip section', () => {
+    expect(payslipPdfOptions({}).pagebreak).toEqual({ mode: ['css', 'legacy'], avoid: ['.payslip-keep', 'tr'] });
+  });
+
   it('with a password: opening needs it, printing is allowed, and the owner password is random', () => {
     const a = payslipPdfOptions({ employee_id: 'E1' }, '12345678');
     const b = payslipPdfOptions({ employee_id: 'E1' }, '12345678');

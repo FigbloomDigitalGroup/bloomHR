@@ -23,6 +23,7 @@ import { nonTaxableEarningsOf, payslipEarningLines } from '../../lib/earnings';
 import { leaveLineLabel, payslipLeaveLines, type LeaveItem } from '../../lib/leavePay';
 import { overtimeLineLabel, payslipOvertimeLines, payslipOvertimePay, type OvertimeItem } from '../../lib/overtimePay';
 import html2pdf from 'html2pdf.js';
+import { PAYSLIP_PAGEBREAK } from '../../lib/payslipPageBreak';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { paymentMethodLabel } from '../../lib/paymentMethods';
@@ -439,7 +440,8 @@ const PayslipModal = ({
       // windowWidth makes html2canvas lay the copy out as on a desktop screen, so the PDF keeps the
       // two-column desktop layout even when downloaded from a phone
       html2canvas: { scale: 2, useCORS: true, windowWidth: 1280 },
-      jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
+      jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' },
+      pagebreak: PAYSLIP_PAGEBREAK
     };
 
     html2pdf().from(element).set(opt).save();
