@@ -146,7 +146,7 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
 
       <div className="p-4 sm:p-6">
         {/* employee */}
-        <div className={`grid grid-cols-1 ${sideBox ? 'sm:grid-cols-2' : ''} gap-4 sm:gap-6 mb-6`} data-testid="payslip-employee">
+        <div className={`payslip-keep grid grid-cols-1 ${sideBox ? 'sm:grid-cols-2' : ''} gap-4 sm:gap-6 mb-6`} data-testid="payslip-employee">
           <div className="border border-gray-300 p-4">
             <h3 className="font-bold border-b border-gray-300 pb-2 mb-3 text-gray-900 text-sm" style={heading}>Employee information</h3>
             <div className={`text-black ${sideBox ? 'space-y-1.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5'}`}>
@@ -191,7 +191,7 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 mb-6">
+        <div className="payslip-keep grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 mb-6">
           {/* earnings */}
           <div className="border border-gray-300" data-testid="payslip-earnings">
             <div className="bg-gray-100 border-b border-gray-300 font-bold p-3 text-gray-900" style={heading}>Earnings</div>
@@ -256,7 +256,7 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
         </div>
 
         {/* taxable pay and reliefs */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 mb-6">
+        <div className="payslip-keep grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 mb-6">
           <div className="border border-gray-300 p-3 space-y-1.5" data-testid="payslip-taxable-pay">
             <div className="font-bold text-sm text-gray-900 border-b border-gray-300 pb-1 mb-1" style={heading}>Taxable pay</div>
             {!working ? (
@@ -293,7 +293,7 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
         <LocalStatutorySection record={record} />
 
         {/* net pay */}
-        <div className="border border-gray-300 p-4 mb-6 bg-gray-50" data-testid="payslip-net">
+        <div className="payslip-keep border border-gray-300 p-4 mb-6 bg-gray-50" data-testid="payslip-net">
           <div className="flex justify-between border-b border-gray-300 pb-2 mb-2 text-sm text-black">
             <span className="font-bold">Gross pay</span>
             <span className="font-bold">{fmt(Number(record.gross_pay) || 0)}</span>
@@ -321,7 +321,7 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
 
         {/* employer contributions */}
         {design.show_employer_contributions && result.employerCosts.length > 0 && (
-          <div className="border border-dashed border-gray-300 p-3 mb-6 text-gray-700" data-testid="employer-contributions">
+          <div className="payslip-keep border border-dashed border-gray-300 p-3 mb-6 text-gray-700" data-testid="employer-contributions">
             <div className="font-bold text-sm text-gray-900" style={heading}>Employer contributions</div>
             <div className="text-gray-500 mb-1">Paid by your employer, not deducted from your pay</div>
             {result.employerCosts.map((l) => <Amount key={l.label} label={l.label} amount={l.amount} fmt={fmt} />)}
@@ -330,7 +330,7 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
 
         {/* year to date */}
         {design.show_ytd && ytd && (
-          <div className="border border-gray-300 p-3 mb-6 text-black" data-testid="payslip-ytd">
+          <div className="payslip-keep border border-gray-300 p-3 mb-6 text-black" data-testid="payslip-ytd">
             <div className="font-bold text-sm text-gray-900" style={heading}>
               Year to date ({country} tax year {ytd.taxYear.label}, {ytd.months} {ytd.months === 1 ? 'month' : 'months'}, in {ytd.currency})
             </div>
@@ -366,7 +366,7 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
         )}
 
         {design.show_leave_balance && extras?.leaveBalance && extras.leaveBalance.length > 0 && (
-          <div className="border border-gray-300 p-3 mb-6 text-black" data-testid="payslip-leave-balance">
+          <div className="payslip-keep border border-gray-300 p-3 mb-6 text-black" data-testid="payslip-leave-balance">
             <div className="font-bold text-sm text-gray-900" style={heading}>Leave balance</div>
             {extras.leaveBalance.map((l) => (
               <div key={l.label} className="flex justify-between"><span>{l.label}</span><span className="font-semibold">{l.days} days</span></div>
@@ -375,13 +375,13 @@ export function PayslipDocument({ record, companyInfo, id, extras, design: desig
         )}
 
         {record.payslip_note && (
-          <div className="border border-gray-300 p-3 mb-6 text-black">
+          <div className="payslip-keep border border-gray-300 p-3 mb-6 text-black">
             <span className="font-bold">Note: </span>
             <span className="whitespace-pre-line">{record.payslip_note}</span>
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 mb-4 text-center text-xs items-end">
+        <div className="payslip-keep grid grid-cols-1 sm:grid-cols-2 gap-8 mb-4 text-center text-xs items-end">
           <div className="p-2 pt-8">
             <div className="border-t border-gray-300 pt-2 font-bold text-gray-800">Employee signature</div>
             <div className="text-gray-500 mt-1">Date: ________________________</div>

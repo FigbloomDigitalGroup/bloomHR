@@ -1,6 +1,7 @@
 import React from "react";
 import { Download, ArrowLeft, ArrowRight, X } from "lucide-react";
 import html2pdf from "html2pdf.js";
+import { PAYSLIP_PAGEBREAK } from "../../lib/payslipPageBreak";
 import { PayslipEditBar, type PayslipEditing } from "./PayslipEditModal";
 import { isUsdPayslip } from "../../lib/payroll/usdPay";
 import { PayslipDocument } from "./PayslipDocument";
@@ -88,6 +89,7 @@ export const PayslipModal = ({
       // windowWidth lays the copy out as on a desktop screen, so a PDF downloaded on a phone keeps the desktop layout
       html2canvas: { scale: 2, useCORS: true, windowWidth: 1280 },
       jsPDF: { unit: "in", format: "a4", orientation: "portrait" },
+      pagebreak: PAYSLIP_PAGEBREAK,
     };
 
     html2pdf().from(element!).set(opt).save();

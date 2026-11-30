@@ -110,6 +110,11 @@ describe('a Kenya payslip', () => {
     expect(amountOf('ytd-net')).toBe('KSh 850,000');
   });
 
+  it('keeps each section whole in the PDF: a page break never cuts net pay in two', () => {
+    render(<PayslipDocument record={record} companyInfo={{}} extras={extrasFor('Kenya')} />);
+    for (const id of ['payslip-employee', 'payslip-net']) expect(screen.getByTestId(id).classList).toContain('payslip-keep');
+  });
+
   it('hides the sections the design turns off, but never deductions or net pay', () => {
     const ytd = { currency: 'KES', country: 'Kenya', taxYear: { start: '2026-01', end: '2026-12', label: '2026' }, months: 1, gross_pay: 1, taxable_pay: 1, taxable_missing: 0, paye_tax: 1, nssf_deduction: 1, net_pay: 1, other_currencies: [] };
     const design = { ...DEFAULT_DESIGN, show_employer_contributions: false, show_ytd: false, show_bank_details: false, footer_text: 'Payroll queries: pay@acme.co', brand_color: '#17402A' };
