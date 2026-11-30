@@ -6,6 +6,7 @@ import type { OrganisationTotals } from '../../lib/platformOrganisations';
 import type { School } from '../../lib/platformSchools';
 import type { FleetCompaniesList, FleetCompany } from '../../lib/platformFleet';
 import type { CrmOrganisation, CrmOrganisationsList } from '../../lib/platformCrm';
+import type { AccountingOrganisation, AccountingOrganisationsList } from '../../lib/platformAccounting';
 import type { PropertyWorkspace, PropertyWorkspacesList } from '../../lib/platformProperty';
 
 const api = vi.hoisted(() => ({
@@ -21,6 +22,9 @@ const api = vi.hoisted(() => ({
   crm: null as CrmOrganisationsList | null,
   crmErrors: [] as Error[],
   crmCalls: 0,
+  accounting: null as AccountingOrganisationsList | null,
+  accountingErrors: [] as Error[],
+  accountingCalls: 0,
   property: null as PropertyWorkspacesList | null,
   propertyErrors: [] as Error[],
   propertyCalls: 0,
@@ -49,6 +53,15 @@ vi.mock('../../lib/platformFleet', async (importOriginal) => ({
     api.fleetCalls += 1;
     const error = api.fleetErrors.shift();
     return error ? Promise.reject(error) : Promise.resolve(api.fleet!);
+  },
+}));
+
+vi.mock('../../lib/platformAccounting', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/platformAccounting')>()),
+  listAccountingOrganisations: () => {
+    api.accountingCalls += 1;
+    const error = api.accountingErrors.shift();
+    return error ? Promise.reject(error) : Promise.resolve(api.accounting!);
   },
 }));
 
@@ -87,6 +100,16 @@ const crmOrg = (id: string, status: string | null, crmStatus = 'active'): CrmOrg
   id, name: id, slug: id, crm_status: crmStatus, created_at: null, admin_name: null, admin_email: null, active_members: 2,
   pending_invitations: 0, leads: 5, open_deals: 1, companies: 3, last_activity_at: null, platform_organization_id: status ? `org-${id}` : null,
   in_crm: true, organization_id: status ? `org-${id}` : null, status, status_reason: null,
+});
+
+const accountingOrg = (id: string, status: string | null): AccountingOrganisation => ({
+  id, name: id, slug: id, accounting_status: 'active', created_at: null, admin_name: null, admin_email: null,
+  counts: {
+    active_members: 2, pending_invitations: 0, expenses_this_month: 4, open_approvals: 1, invoices_this_month: 6,
+    connected_integrations: [],
+  },
+  last_activity_at: null, platform_organization_id: status ? `org-${id}` : null, in_accounting: true,
+  organization_id: status ? `org-${id}` : null, status, status_reason: null,
 });
 
 const propertyWorkspace = (id: string, status: string | null, active = true): PropertyWorkspace => ({
@@ -129,6 +152,13 @@ beforeEach(() => {
   };
   api.crmErrors = [];
   api.crmCalls = 0;
+  api.accounting = {
+    truncated: false,
+    platform: { ok: true },
+    organizations: [accountingOrg('a', 'active'), accountingOrg('b', 'suspended'), accountingOrg('c', 'suspended'), accountingOrg('d', null)],
+  };
+  api.accountingErrors = [];
+  api.accountingCalls = 0;
   api.property = {
     truncated: false,
     platform: { ok: true },
@@ -266,6 +296,34 @@ describe('the console overview', () => {
     expect(api.crmCalls).toBe(2);
   });
 
+  it('shows Figbloom Accounting: organisations and suspended, with a link to its organisations', async () => {
+    renderPage();
+    await waitFor(() => expect(within(card('Figbloom Accounting')).queryByText('Organisations', { selector: 'div' })).toBeTruthy());
+    const accounting = card('Figbloom Accounting');
+    expect(figure(accounting, 'Organisations')).toBe('4');
+    expect(figure(accounting, 'Suspended')).toBe('2');
+    expect(within(accounting).getByRole('link', { name: 'Organisations' }).getAttribute('href')).toBe('/platform/accounting/organisations');
+  });
+
+  it("says Accounting isn't connected to the console yet, and the others still show", async () => {
+    api.accountingErrors = [new ApiError("Figbloom Accounting isn't connected to the console yet.", 503, 'accounting_not_connected')];
+    renderPage();
+    const accounting = await screen.findByRole('region', { name: 'Figbloom Accounting' });
+    expect(await within(accounting).findByText("Accounting isn't connected to the console yet")).toBeTruthy();
+    expect(within(accounting).getByText(/ACCOUNTING_PLATFORM_URL and ACCOUNTING_PLATFORM_SECRET/)).toBeTruthy();
+    expect(within(accounting).queryByRole('button', { name: 'Try again' })).toBeNull();
+    await waitFor(() => expect(figure(card('Figbloom CRM'), 'Organisations')).toBe('3'));
+  });
+
+  it("says Accounting didn't answer, and tries again", async () => {
+    api.accountingErrors = [new ApiError("Figbloom Accounting didn't answer. Try again.", 502, 'accounting_unavailable')];
+    renderPage();
+    const accounting = await screen.findByRole('region', { name: 'Figbloom Accounting' });
+    fireEvent.click(await within(accounting).findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(figure(card('Figbloom Accounting'), 'Organisations')).toBe('4'));
+    expect(api.accountingCalls).toBe(2);
+  });
+
   it('shows Figbloom Property: workspaces, active and suspended, with a link to its workspaces', async () => {
     renderPage();
     await waitFor(() => expect(within(card('Figbloom Property')).queryByText('Workspaces', { selector: 'div' })).toBeTruthy());
@@ -304,6 +362,7 @@ describe('the console overview', () => {
     expect(api.fleetCalls).toBe(0);
     expect(api.crmCalls).toBe(0);
     expect(api.propertyCalls).toBe(0);
+    expect(api.accountingCalls).toBe(0);
   });
 
   it('publishes the menu badges: companies waiting for approval, schools needing attention', async () => {
