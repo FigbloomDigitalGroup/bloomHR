@@ -84,6 +84,7 @@ import { useMailboxUnread } from '../../hooks/useMailboxUnread';
 import { NO_EMPLOYEE_RECORD_MESSAGE } from '../../lib/leaveDays';
 import { describeFree, useLeaveCheck } from '../../lib/leaveRules';
 import { LEAVE_DOCUMENTS_BUCKET, LeaveDocumentRule, loadLeaveDocumentRules, uploadLeaveDocument } from '../../lib/leaveDocuments';
+import { ACCEPTED_FILES } from '../../lib/employeeDocuments';
 import LeaveDocuments from '../Leave/LeaveDocuments';
 import OnboardingForm from '../Onboarding/OnboardingForm';
 import MyFirstWeeks from '../AfterHiring/MyFirstWeeks';
@@ -650,29 +651,33 @@ const LeaveApplicationForm = ({ onSeeCalendar }: { onSeeCalendar?: () => void })
             </div>
           </div>
 
-          {check?.document && (
+          {/* a document can always go with the application (a doctor's letter...); required when the leave type asks */}
+          {check && (
             <div className="space-y-1 rounded-lg border border-gray-200 bg-gray-50 p-3">
-              {check.document.name && (
-                check.document.when === 'with_application' ? (
+              <label className="block text-xs font-medium text-gray-700" htmlFor="leave-document">
+                {docNeededNow ? (
                   <>
-                    <label className="block text-xs font-medium text-gray-700" htmlFor="leave-document">
-                      {check.document.name} <span className="text-red-500">(required)</span>
-                    </label>
-                    <input
-                      id="leave-document"
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
-                      onChange={(e) => setDocFile(e.target.files?.[0] ?? null)}
-                      className="block w-full text-xs text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-primary"
-                    />
+                    {check.document?.name} <span className="text-red-500">(required)</span>
                   </>
                 ) : (
-                  <p className="m-0 text-xs text-gray-700">
-                    Add the {check.document.name.toLowerCase()} within {check.document.within_days} days of the leave starting (Leave History).
-                  </p>
-                )
+                  <>
+                    Attach a document <span className="font-normal text-gray-500">(optional, e.g. a doctor's letter)</span>
+                  </>
+                )}
+              </label>
+              <input
+                id="leave-document"
+                type="file"
+                accept={ACCEPTED_FILES}
+                onChange={(e) => setDocFile(e.target.files?.[0] ?? null)}
+                className="block w-full text-xs text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-primary"
+              />
+              {check.document?.name && check.document.when === 'after' && (
+                <p className="m-0 text-xs text-gray-700">
+                  Or add the {check.document.name.toLowerCase()} within {check.document.within_days} days of the leave starting (Leave History).
+                </p>
               )}
-              {check.document.followup_name && (
+              {check.document?.followup_name && (
                 <p className="m-0 text-xs text-gray-700">
                   Then add the {check.document.followup_name.toLowerCase()} within {check.document.followup_within_days} days of the leave starting (Leave History).
                 </p>

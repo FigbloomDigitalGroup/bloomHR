@@ -9,12 +9,14 @@ import {
   leaveDocuments,
   openLeaveDocument,
 } from '../../lib/leaveDocuments';
+import { ACCEPTED_FILES } from '../../lib/employeeDocuments';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 /**
  * A leave application's documents (FIG-876): each one its leave type asks for, or that was added, with a link to open
  * it, or (for the employee whose leave it is, and HR) a button to add it. Missing past its last day shows as overdue.
+ * A document can be added to any open application, also one whose leave type asks for none (a doctor's letter).
  */
 export default function LeaveDocuments({
   app,
@@ -32,7 +34,10 @@ export default function LeaveDocuments({
   const [adding, setAdding] = useState<DocumentKind | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (!docs.length) return <span className="text-xs text-gray-400">-</span>;
+  const closed = /^(rejected|cancelled)$/i.test(app.status || '');
+  const canAddOther = canAdd && !closed && !docs.some((d) => d.kind === 'main');
+
+  if (!docs.length && !canAddOther) return <span className="text-xs text-gray-400">-</span>;
 
   const open = async (path: string) => {
     try {
@@ -90,10 +95,24 @@ export default function LeaveDocuments({
           )}
         </div>
       ))}
+      {canAddOther && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setAdding('main');
+            input.current?.click();
+          }}
+          className="inline-flex w-fit items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-xs text-primary hover:bg-primary/20 disabled:opacity-50"
+        >
+          <Upload className="w-3 h-3" aria-hidden />
+          {busy && adding === 'main' ? 'Adding...' : 'Add a document'}
+        </button>
+      )}
       <input
         ref={input}
         type="file"
-        accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+        accept={ACCEPTED_FILES}
         className="hidden"
         aria-label="Choose the document"
         onChange={(e) => void add(e.target.files?.[0])}

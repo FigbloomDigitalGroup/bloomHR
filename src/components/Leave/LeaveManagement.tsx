@@ -8,6 +8,7 @@ import { BALANCE_RULE_LABELS, BalanceRule, CountDays, describeFree, useLeaveChec
 import { BalanceSortKey, SortDirection, filterBalances, sortBalances } from '../../lib/leaveBalancesView';
 import { LEAVE_DOCUMENTS_BUCKET, LeaveDocumentRule, uploadLeaveDocument } from '../../lib/leaveDocuments';
 import LeaveDocuments from './LeaveDocuments';
+import { ACCEPTED_FILES } from '../../lib/employeeDocuments';
 import EmployeePicker from '../UI/EmployeePicker';
 import {
   Calendar,
@@ -501,17 +502,15 @@ const LeaveApplicationDetails = ({ application, onClose, chain, onDecided, docum
               </div>
             )}
 
-            {(documentRule || application.document_path || application.followup_document_path) && (
-              <div>
-                <p className="text-xs text-gray-500 mb-1">Documents</p>
-                <LeaveDocuments
-                  app={{ ...application, days: application.Days, status: application.Status }}
-                  rule={documentRule}
-                  canAdd
-                  onChanged={onDocumentsChanged}
-                />
-              </div>
-            )}
+            <div>
+              <p className="text-xs text-gray-500 mb-1">Documents</p>
+              <LeaveDocuments
+                app={{ ...application, days: application.Days, status: application.Status }}
+                rule={documentRule}
+                canAdd
+                onChanged={onDocumentsChanged}
+              />
+            </div>
 
             {application.notes && (
               <div>
@@ -1473,20 +1472,27 @@ const LeaveApplicationFormModal = ({
             </div>
           </div>
 
-          {docName && (
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor="assign-leave-document">
-                {docName} <span className="font-normal text-gray-500">(optional for HR: it can be added later)</span>
-              </label>
-              <input
-                id="assign-leave-document"
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
-                onChange={(e) => setNewLeaveApplication((prev: any) => ({ ...prev, DocumentFile: e.target.files?.[0] ?? null }))}
-                className="block w-full text-xs text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-primary"
-              />
-            </div>
-          )}
+          {/* a document can always go with the leave (a doctor's letter...); HR may also add it later */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor="assign-leave-document">
+              {docName ? (
+                <>
+                  {docName} <span className="font-normal text-gray-500">(optional for HR: it can be added later)</span>
+                </>
+              ) : (
+                <>
+                  Attach a document <span className="font-normal text-gray-500">(optional, e.g. a doctor's letter)</span>
+                </>
+              )}
+            </label>
+            <input
+              id="assign-leave-document"
+              type="file"
+              accept={ACCEPTED_FILES}
+              onChange={(e) => setNewLeaveApplication((prev: any) => ({ ...prev, DocumentFile: e.target.files?.[0] ?? null }))}
+              className="block w-full text-xs text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-primary"
+            />
+          </div>
 
           {problems.length > 0 && (
             <div className="rounded-lg border border-orange-text-alt/30 bg-orange-tint-alt px-3 py-2 space-y-1" role="alert">
