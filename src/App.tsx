@@ -30,6 +30,8 @@ import { loadStaySignedIn } from './lib/mfaApi';
 import { isHiddenModule } from './lib/hiddenModules';
 import { usesStaffPortal } from './lib/routeModules';
 import { isConsoleHost } from './lib/console';
+import { autoSignInReturn, clearReturnPath, noteAutoAttempt, signedInLandsOnItsOwn, takeReturnPath } from './lib/figbloomAutoSignIn';
+import { startFigbloomSignIn } from './lib/figbloomSignIn';
 import FigbloomBar from './components/Layout/FigbloomBar';
 import { figbloomBarEnabled, syncPrerenderCookie } from './lib/figbloomBar';
 
@@ -265,6 +267,8 @@ function WorkspaceApp() {
   // portal; and two sign-in handlers raced to navigate with different roles.
   const [landingPending, setLandingPending] = useState(false);
   const goToLanding = useCallback(() => setLandingPending(true), []);
+  // on the way to Figbloom's sign-in, started by HR itself: the loader, not a flash of /login
+  const [autoSigningIn, setAutoSigningIn] = useState(false);
   // the colour theme saved on the account applies on every device the person signs in on
   useEffect(() => {
     if (session?.user?.id) void syncThemeWithAccount();
@@ -303,6 +307,18 @@ function WorkspaceApp() {
 
   const location = useLocation();
   const navigate = useNavigate();
+  // Back from Figbloom's page (or from /login after a failed try) can restore this page from the back/forward cache
+  // with the loader still up: HR's sign-in page instead (no new try: the tab's mark is still there)
+  useEffect(() => {
+    if (!autoSigningIn) return;
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setAutoSigningIn(false);
+      navigate('/login', { replace: true });
+    };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, [autoSigningIn, navigate]);
 
   // Two-step sign-in (FIG-834): the server decides whether this sign-in still needs a code. mfa_required() reads the
   // pass the server records after a right code, for this session only, so nothing kept in the browser can skip it.
@@ -337,7 +353,8 @@ function WorkspaceApp() {
     const target = landingTarget(companyState, session?.user?.id);
     if (!target) return;
     setLandingPending(false);
-    navigate(target, { replace: true });
+    // after a sign-in HR started by itself: the page they asked for (lib/figbloomAutoSignIn.ts), else the landing page
+    navigate(takeReturnPath() ?? target, { replace: true });
   }, [landingPending, companyState, session?.user?.id, navigate]);
   const [searchParams] = useSearchParams();
 
@@ -572,6 +589,7 @@ function WorkspaceApp() {
   }, [session, selectedTown]);
 
   const handleLogout = useCallback(async () => {
+    clearReturnPath();
     try {
       // Clear all timers first
       clearAllTimers();
@@ -626,6 +644,7 @@ function WorkspaceApp() {
   // portal's sign-out ends the Figbloom session and comes back to /login
   const handleBarSignOut = useCallback(async (then: string) => {
     clearAllTimers();
+    clearReturnPath();
     sessionStorage.removeItem('isMFAProcess');
     sessionStorage.removeItem('mfaCompleted');
     try {
@@ -834,6 +853,24 @@ function WorkspaceApp() {
         } else {
           setUser(null);
           const currentPath = location.pathname;
+          // from the ERP portal or the Figbloom bar (?figbloom_company=), with no HR session: Figbloom sign-in by
+          // itself, back to this page afterwards (lib/figbloomAutoSignIn.ts); a direct visit goes on as before
+          const autoReturn = autoSignInReturn({
+            location: { pathname: location.pathname, search: location.search, hash: location.hash, origin: window.location.origin },
+            hasSession: false,
+            consoleHost: isConsoleHost(),
+          });
+          if (autoReturn) {
+            noteAutoAttempt();
+            setAutoSigningIn(true);
+            startFigbloomSignIn('customers', null, { auto: true, returnTo: autoReturn }).catch((err: unknown) => {
+              // the message only (no settings, no tokens): HR's sign-in page as usual
+              console.error('[figbloom-auto-sign-in] could not start:', err instanceof Error ? err.message : 'unknown error');
+              setAutoSigningIn(false);
+              navigate('/login', { replace: true });
+            });
+            return;
+          }
           // /handoff: arriving from Figbloom Schools, before anyone is signed in
           const publicPaths = ['/login', '/update-password', '/mfa', '/join', '/offer', '/create-company', '/handoff', '/auth/figbloom'];
 
@@ -958,7 +995,9 @@ function WorkspaceApp() {
           // a two-step sign-in still due is caught by the two-step effect, which asks the server
           toast.success(welcomeMessage(session?.user?.id, userData.email));
 
-          if (publicPaths.includes(currentPath)) {
+          // /auth/figbloom lands the person itself once its checks pass (two-step code first if due), so the page they
+          // asked for isn't taken before it is kept (lib/figbloomAutoSignIn.ts)
+          if (publicPaths.includes(currentPath) && !signedInLandsOnItsOwn(window.location.pathname)) {
             goToLanding();
           }
         }
@@ -969,6 +1008,8 @@ function WorkspaceApp() {
         localStorage.removeItem('selectedTown');
 
         if (event === 'SIGNED_OUT') {
+          // the page kept for a sign-in is never anyone else's
+          clearReturnPath();
           // Master Guard for recovery flow
           const urlHasRecoveryToken = window.location.href.includes('type=recovery') ||
             window.location.hash.includes('type=recovery');
@@ -1003,7 +1044,7 @@ function WorkspaceApp() {
   const mobileNav = useMobileNav();
   const switchingCompany = useCompanySwitching();
 
-  if (!authChecked || isInitializing) {
+  if (!authChecked || isInitializing || autoSigningIn) {
     return <Loader />;
   }
 

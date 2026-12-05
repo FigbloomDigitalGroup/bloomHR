@@ -18,6 +18,7 @@ vi.mock('../lib/mfaApi', async (importOriginal) => ({
 
 import { MfaError } from '../lib/mfaApi';
 import MFAVerification from './MFAverification';
+import { keepReturnPath } from '../lib/figbloomAutoSignIn';
 
 const SENT = { sent: true, method: 'email', destination: 'j***@company.com', expiresAt: '2030-01-01T00:00:00Z', resendIn: 30 };
 const typeCode = (code: string) => {
@@ -113,6 +114,25 @@ describe('two-step sign-in page', () => {
     sendMfaCode.mockReset().mockRejectedValue(new MfaError('Two-step sign-in is not on for your account', 409, 'not_required'));
     render(<MFAVerification />);
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true }));
+  });
+
+  it('after a sign-in HR started by itself: the right code opens the page they asked for, not the dashboard', async () => {
+    verifyMfaCode.mockResolvedValue({ verified: true });
+    keepReturnPath('/payroll?figbloom_company=c1');
+    render(<MFAVerification />);
+    await screen.findByText('j***@company.com');
+    typeCode('123456');
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/payroll?figbloom_company=c1', { replace: true }));
+    expect(sessionStorage.getItem('hr:figbloom-return')).toBeNull();
+  });
+
+  it('back to sign in forgets the page kept for that sign-in', async () => {
+    keepReturnPath('/payroll');
+    render(<MFAVerification />);
+    await screen.findByText('j***@company.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/login', { replace: true }));
+    expect(sessionStorage.getItem('hr:figbloom-return')).toBeNull();
   });
 
   it('back to sign in signs out', async () => {
