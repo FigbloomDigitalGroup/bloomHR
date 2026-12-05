@@ -133,14 +133,57 @@ describe('reportPerson(): after a Figbloom sign-in', () => {
   });
 });
 
-describe('subBeforeRemoval()', () => {
-  it('reads the sub only when reporting is on', async () => {
-    expect(await mod.subBeforeRemoval('u-staff', { store: store as never, env: ON as never })).toBe('sub-staff');
-    expect(await mod.subBeforeRemoval('u-staff', { store: store as never, env: {} as never })).toBeNull();
+describe('removals kept by the database (platform_member_removals)', () => {
+  const kept = () => [{ id: 1, tenant_id: 'hr-1', user_id: 'u-deleted', sub: 'sub-deleted', attempts: 0 }];
+  let removals: Row[] = [];
+  const removalStore = {
+    ...store,
+    pendingRemovals: async ({ tenantId, userId }: { tenantId?: string; userId?: string }) =>
+      removals.filter((r) => (!tenantId || r.tenant_id === tenantId) && (!userId || r.user_id === userId)),
+    dropRemoval: async (id: number) => {
+      removals = removals.filter((r) => r.id !== id);
+    },
+    removalFailed: async (r: Row, error: string) => {
+      Object.assign(removals.find((x) => x.id === r.id)!, { attempts: (r.attempts as number) + 1, last_error: error });
+    },
+    subIsMember: async (t: string, sub: string) =>
+      db.memberships.some((m) => m.tenant_id === t && db.subs.get(m.user_id as string) === sub),
+  };
+  beforeEach(() => {
+    removals = kept();
   });
-  it('a failed lookup is null, never an error', async () => {
-    const broken = { subsOf: async () => { throw new Error('down'); } };
-    expect(await mod.subBeforeRemoval('u-staff', { store: broken as never, env: ON as never })).toBeNull();
+  it('sends "removed" with the kept sub, then forgets it', async () => {
+    const r = await mod.sendRemovals({ tenantId: 'hr-1', userId: 'u-deleted', store: removalStore as never, platform: platform as never });
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    expect(platform.calls).toEqual([{ method: 'PUT', path: '/products/hr/tenants/hr-1/members', body: { sub: 'sub-deleted', status: 'removed', is_admin: false } }]);
+    expect(removals).toEqual([]);
+  });
+  it('a failure is kept with its error and logged with the re-send command; never rejects', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    platform.answer = () => new PlatformError(503, 'platform_unavailable', 'down');
+    const r = await mod.reportRemoval({ tenantId: 'hr-1', userId: 'u-deleted', store: removalStore as never, platform: platform as never, env: ON as never });
+    expect(r).toMatchObject({ sent: 0, failed: 1 });
+    expect(removals).toMatchObject([{ id: 1, attempts: 1, last_error: expect.stringContaining('503') }]);
+    expect(String(error.mock.calls[0])).toContain('node scripts/report-platform-members.mjs --tenant hr-1 --apply');
+    expect(String(error.mock.calls[0])).not.toContain('sub-deleted');
+  });
+  it('dropped without sending when the same Figbloom account is back in the company, or the company is not linked', async () => {
+    db.subs.set('u-again', 'sub-deleted');
+    db.memberships.push({ user_id: 'u-again', tenant_id: 'hr-1', role: 'STAFF', account_status: 'ACTIVE' });
+    removals.push({ id: 2, tenant_id: 'hr-2', user_id: 'u-x', sub: 'sub-x', attempts: 0 });
+    const r = await mod.sendRemovals({ store: removalStore as never, platform: platform as never });
+    expect(r).toMatchObject({ sent: 0, dropped: 2 });
+    expect(platform.calls).toEqual([]);
+    expect(removals).toEqual([]);
+  });
+  it('off: reportRemoval does nothing', async () => {
+    expect(await mod.reportRemoval({ tenantId: 'hr-1', userId: 'u-deleted', store: removalStore as never, platform: platform as never, env: {} as never })).toBeNull();
+    expect(removals).toHaveLength(1);
+  });
+  it('a database failure never rejects', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const broken = { pendingRemovals: async () => { throw new Error('down'); } };
+    expect(await mod.reportRemoval({ tenantId: 'hr-1', userId: 'u-deleted', store: broken as never, platform: platform as never, env: ON as never })).toBeNull();
   });
 });
 
@@ -164,10 +207,15 @@ describe('a whole company (backfill, platform.module.enabled)', () => {
     expect(r).toMatchObject({ sent: 2, skipped: 1, failed: 1 });
     expect(platform.calls).toHaveLength(3);
   });
-  it('stopOnUnavailable throws the first failure that may work later', async () => {
-    platform.answer = () => new PlatformError(502, 'platform_unavailable', 'down');
-    const company = db.companies.get('hr-1') as never;
-    await expect(mod.sendPlan(platform as never, company, await mod.planCompany(store as never, company), { stopOnUnavailable: true })).rejects.toBeInstanceOf(PlatformError);
+  it('a company that is not active has nobody active in it', async () => {
+    const company = { ...db.companies.get('hr-1'), status: 'suspended' } as never;
+    const plan = await mod.planCompany(store as never, company);
+    expect(plan.filter((p: Row) => p.body).map((p: Row) => p.body)).toEqual([
+      { sub: 'sub-admin', status: 'removed', is_admin: false },
+      { sub: 'sub-staff', status: 'removed', is_admin: false },
+      { sub: 'sub-gone', status: 'removed', is_admin: false },
+    ]);
+    expect(mod.memberBody('s', { role: 'ADMIN', account_status: 'ACTIVE' }, { status: 'pending' })).toEqual({ sub: 's', status: 'removed', is_admin: false });
   });
   it('sending twice sends the same thing (the platform\'s route is an upsert)', async () => {
     const company = db.companies.get('hr-1') as never;

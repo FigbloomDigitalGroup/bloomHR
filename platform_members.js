@@ -8,8 +8,9 @@
 //   sub        their Figbloom (Cognito, customers pool) account, from identity_links. A login with no Figbloom account
 //              yet is not reported: HR never reports by email (that is only for products not on Figbloom sign-in). It
 //              is reported at the person's first Figbloom sign-in (cognito_routes.js), or by the backfill.
-//   status     "active" while their login in the company is ACTIVE; "removed" when it is suspended, deactivated or
-//              deleted
+//   status     "active" while their login in the company is ACTIVE and the company itself is active; "removed" when
+//              the login is suspended, deactivated or deleted, or the company is not active (pending, rejected,
+//              suspended)
 //   is_admin   their role in the company is ADMIN (HR's top role)
 // Only companies HR has linked to a platform tenant (tenants.platform_tenant_id) are reported. The platform answers
 // 404 for a company it has no link for, and for a sub that is not a Figbloom account: those are logged and skipped.
@@ -23,20 +24,25 @@
 // the command that sends it again. The backfill (scripts/report-platform-members.mjs) reports everyone, and is safe to
 // run again at any time: the platform's route is an upsert.
 //
+// Removals: once a login is deleted its Figbloom account (identity_links) is gone too, so it can't be planned again.
+// The database keeps each one instead: deleting a membership of a linked company records the company and the Figbloom
+// account in platform_member_removals (a trigger, migration 20261205100000), whatever deleted it. sendRemovals() sends
+// them and deletes each row once the platform has it; a failed one stays, with the error, and the backfill sends it
+// again. A removal is dropped without sending when the same Figbloom account is back in the company by then.
+//
 // Settings (server only): PLATFORM_MEMBERS_ENABLED ("on" to report), and the "hr" service client's settings
 // (PLATFORM_API_URL, PLATFORM_TOKEN_URL, PLATFORM_CLIENT_ID, PLATFORM_CLIENT_SECRET), as platform_events_routes.js.
 import { admin } from "./admin_routes.js";
 import { PlatformError } from "./platform_client.js";
 import { hrClient } from "./platform_events_routes.js";
+import { switchOn } from "./switches.js";
 
 const TAG = "[platform/members]";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const REPORT_TIMEOUT_MS = 5 * 1000;
-const LOOKUP_TIMEOUT_MS = 2 * 1000;
 export const RERUN = "node scripts/report-platform-members.mjs";
 
-const on = (value) => /^(1|true|yes|on)$/i.test(String(value || "").trim());
-export const membersEnabled = (env = process.env) => on(env.PLATFORM_MEMBERS_ENABLED);
+export const membersEnabled = (env = process.env) => switchOn(env.PLATFORM_MEMBERS_ENABLED);
 
 // ---- the database (service role), behind a small interface so this can be tested without one
 
@@ -71,6 +77,28 @@ export function supabaseMemberStore(db = admin) {
     async membersOf(tenantId) {
       return check("memberships", await client().from("memberships").select("user_id, tenant_id, role, account_status").eq("tenant_id", tenantId).order("created_at").range(0, 9999)) ?? [];
     },
+    /** Removals not sent yet (platform_member_removals), oldest first: of one company, or of one login in it. */
+    async pendingRemovals({ tenantId = null, userId = null } = {}) {
+      let q = client().from("platform_member_removals").select("id, tenant_id, user_id, sub, attempts").order("id").range(0, 9999);
+      if (tenantId) q = q.eq("tenant_id", tenantId);
+      if (userId) q = q.eq("user_id", userId);
+      return check("platform_member_removals", await q) ?? [];
+    },
+    async dropRemoval(id) {
+      check("platform_member_removals", await client().from("platform_member_removals").delete().eq("id", id));
+    },
+    async removalFailed(removal, error) {
+      check("platform_member_removals", await client().from("platform_member_removals")
+        .update({ attempts: (removal.attempts ?? 0) + 1, last_error: String(error).slice(0, 500), last_tried_at: new Date().toISOString() })
+        .eq("id", removal.id));
+    },
+    /** Whether a login with this Figbloom account is in the company again. */
+    async subIsMember(tenantId, sub) {
+      const links = check("identity_links", await client().from("identity_links").select("user_id").eq("pool", "customers").eq("sub", sub)) ?? [];
+      if (!links.length) return false;
+      const rows = check("memberships", await client().from("memberships").select("user_id").eq("tenant_id", tenantId).in("user_id", links.map((l) => l.user_id)).limit(1));
+      return (rows ?? []).length > 0;
+    },
     /** userId -> Figbloom sub (customers pool), for the logins that have one. */
     async subsOf(userIds) {
       const subs = new Map();
@@ -85,9 +113,13 @@ export function supabaseMemberStore(db = admin) {
 
 // ---- what is reported
 
-/** The body of the platform's members PUT for one membership (null: deleted, so "removed"). */
-export function memberBody(sub, membership) {
-  const active = !!membership && String(membership.account_status || "").toUpperCase() === "ACTIVE";
+/**
+ * The body of the platform's members PUT for one membership (null: deleted, so "removed"). company: the HR company; a
+ * company that isn't active (pending, rejected, suspended) has nobody active in it.
+ */
+export function memberBody(sub, membership, company = null) {
+  const companyActive = !company || String(company.status ?? "active").toLowerCase() === "active";
+  const active = companyActive && !!membership && String(membership.account_status || "").toUpperCase() === "ACTIVE";
   return { sub, status: active ? "active" : "removed", is_admin: active && String(membership.role || "").toUpperCase() === "ADMIN" };
 }
 
@@ -128,7 +160,7 @@ export async function reportMember({ tenantId, userId, sub, store = supabaseMemb
     if (!linked(company)) return "skipped: company not linked";
     const figbloomSub = sub ?? (await store.subsOf([userId])).get(userId);
     if (!figbloomSub) return "skipped: no Figbloom account";
-    const body = memberBody(figbloomSub, await store.membership(tenantId, userId));
+    const body = memberBody(figbloomSub, await store.membership(tenantId, userId), company);
     try {
       const outcome = await sendMember(platform, tenantId, body);
       if (outcome !== "sent") console.warn(TAG, `company ${tenantId}, login ${userId}: ${outcome}`);
@@ -161,17 +193,56 @@ export async function reportPerson({ userId, sub, store = supabaseMemberStore(),
   return outcomes;
 }
 
+// ---- removals (platform_member_removals: kept by the database, see the top of this file)
+
 /**
- * The login's Figbloom sub, read before the login is deleted (deleting it removes its identity_links row). null when
- * reporting is off, or on any error or after LOOKUP_TIMEOUT_MS: it never holds up the removal for long.
+ * Sends the removals the database kept: of one company (tenantId), of one login in it (and userId), or all. Each one
+ * the platform has (or refuses for good) is deleted; a failed one stays for the next run, with its error. Resolves
+ * { sent, skipped, failed, dropped }; never rejects for one removal.
  */
-export async function subBeforeRemoval(userId, { store = supabaseMemberStore(), env = process.env } = {}) {
+export async function sendRemovals({ tenantId = null, userId = null, store = supabaseMemberStore(), platform = hrClient, timeoutMs = REPORT_TIMEOUT_MS } = {}) {
+  const result = { sent: 0, skipped: 0, failed: 0, dropped: 0 };
+  for (const r of await store.pendingRemovals({ tenantId, userId })) {
+    try {
+      const company = await store.company(r.tenant_id);
+      if (!linked(company)) {
+        result.dropped += 1;
+        await store.dropRemoval(r.id);
+        continue;
+      }
+      // back in the company by now: what is current is reported by the normal path, not this old removal
+      if (await store.subIsMember(r.tenant_id, r.sub)) {
+        result.dropped += 1;
+        await store.dropRemoval(r.id);
+        continue;
+      }
+      const outcome = await sendMember(platform, r.tenant_id, { sub: r.sub, status: "removed", is_admin: false }, timeoutMs);
+      if (outcome === "sent") result.sent += 1;
+      else {
+        result.skipped += 1;
+        console.warn(TAG, `removal ${r.id}, company ${r.tenant_id}, login ${r.user_id}: ${outcome}`);
+      }
+      await store.dropRemoval(r.id);
+    } catch (err) {
+      result.failed += 1;
+      console.error(TAG, `removal not reported: company ${r.tenant_id}, login ${r.user_id} (removal ${r.id}, kept): ${describeError(err)}. Send again: ${RERUN} --tenant ${r.tenant_id} --apply`);
+      try {
+        await store.removalFailed(r, describeError(err));
+      } catch (e) {
+        console.error(TAG, `removal ${r.id}: could not note the failure: ${describeError(e)}`);
+      }
+    }
+  }
+  return result;
+}
+
+/** After a login leaves a company (admin_routes.js DELETE): sends what the database kept for it. Never rejects. */
+export async function reportRemoval({ tenantId, userId, store = supabaseMemberStore(), platform = hrClient, env = process.env } = {}) {
   if (!membersEnabled(env)) return null;
   try {
-    const lookup = store.subsOf([userId]).then((m) => m.get(userId) ?? null);
-    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), LOOKUP_TIMEOUT_MS).unref?.());
-    return await Promise.race([lookup, timeout]);
-  } catch {
+    return await sendRemovals({ tenantId, userId, store, platform });
+  } catch (err) {
+    console.error(TAG, `removal of login ${userId} from company ${tenantId} not reported (kept): ${describeError(err)}. Send again: ${RERUN} --tenant ${tenantId} --apply`);
     return null;
   }
 }
@@ -188,16 +259,15 @@ export async function planCompany(store, company) {
   const subs = members.length ? await store.subsOf(members.map((m) => m.user_id)) : new Map();
   return members.map((m) => {
     const sub = subs.get(m.user_id);
-    return sub ? { user_id: m.user_id, body: memberBody(sub, m) } : { user_id: m.user_id, skip: "no Figbloom account yet" };
+    return sub ? { user_id: m.user_id, body: memberBody(sub, m, company) } : { user_id: m.user_id, skip: "no Figbloom account yet" };
   });
 }
 
 /**
- * Sends a company's plan. Resolves { sent, skipped, failed, errors }; never rejects for one person. With
- * stopOnUnavailable, the first failure that may work later is thrown instead (platform.module.enabled answers 5xx, so
- * the platform sends the event again).
+ * Sends a company's plan. Resolves { sent, skipped, failed, errors }; never rejects for one person: a failure is
+ * logged with the command that sends it again.
  */
-export async function sendPlan(platform, company, plan, { stopOnUnavailable = false, timeoutMs = REPORT_TIMEOUT_MS } = {}) {
+export async function sendPlan(platform, company, plan, { timeoutMs = REPORT_TIMEOUT_MS } = {}) {
   const result = { sent: 0, skipped: 0, failed: 0, errors: [] };
   for (const item of plan) {
     if (item.skip) {
@@ -212,7 +282,6 @@ export async function sendPlan(platform, company, plan, { stopOnUnavailable = fa
         result.errors.push({ user_id: item.user_id, outcome });
       }
     } catch (err) {
-      if (stopOnUnavailable) throw err;
       result.failed += 1;
       result.errors.push({ user_id: item.user_id, outcome: describeError(err) });
       logFailure(company.id, item.user_id, item.body.status, err);

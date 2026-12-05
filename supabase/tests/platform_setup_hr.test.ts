@@ -5,8 +5,10 @@
 //   a new company takes the whole profile (country, currency, financial year, KRA PIN, address, branches)
 //   an existing company keeps everything it has; only empty fields are filled; nothing is overwritten
 //   values HR's checks refuse are left (and named), never stop the set-up
-//   portal and signup sources: the plain "Company admin" leave chain, remembered as the source
+//   portal, signup and console sources: the plain "Company admin" leave chain, remembered as the source
+//   an is_head_office that isn't a JSON boolean never fails the set-up
 //   running it twice changes nothing more
+//   platform_member_removals: deleting a membership of a linked company keeps the Figbloom account removed from it
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { bootLiveDb } from './db';
@@ -17,6 +19,9 @@ const PT_PORTAL = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e03';
 const PT_SIGNUP = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e04';
 const PT_BAD = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e05';
 const PT_FLEET = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e06';
+const PT_CONSOLE = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e07';
+const PT_ODD = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e08';
+const PT_GONE = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e09';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the functions' JSON answers
 type J = any;
@@ -127,6 +132,11 @@ describe('where the switch-on came from', () => {
     expect(await source(r.tenant_id)).toBe('signup');
     expect(await steps(r.tenant_id)).toEqual([['leave_approver', null, null], ['role', 'ADMIN', 'Company admin']]);
   });
+  it('console with no product hint: a standalone company too, not Schools (Mike, 2026-12-05)', async () => {
+    const r = await setup(PT_CONSOLE, 'Console Co', 'console', null, null);
+    expect(await source(r.tenant_id)).toBe('console');
+    expect(await steps(r.tenant_id)).toEqual([['leave_approver', null, null], ['role', 'ADMIN', 'Company admin']]);
+  });
   it('a product HR maps keeps its own (fleet)', async () => {
     const r = await setup(PT_FLEET, 'Fleet Co', 'fleet', null, null);
     expect(await source(r.tenant_id)).toBe('fleet');
@@ -146,9 +156,62 @@ describe('values HR does not accept', () => {
     expect(await pin(r.tenant_id)).toBeNull();
     expect((await branches(r.tenant_id)).map((b) => b.name)).toEqual(['Head office']);
   });
+  it('is_head_office that is not a JSON boolean: never an error; only true (or "true") counts', async () => {
+    const r = await setup(PT_ODD, 'Odd Branches Ltd', 'portal', null, [
+      { name: 'Yes HQ', is_head_office: 'yes', status: 'active' },
+      { name: 'One HQ', is_head_office: 1, status: 'active' },
+      { name: 'Object HQ', is_head_office: { a: 1 }, status: 'active' },
+      { name: 'Text True HQ', is_head_office: 'TRUE', status: 'active' },
+    ]);
+    expect(r.created).toBe(true);
+    expect((await branches(r.tenant_id)).map((b) => [b.name, b.is_default])).toEqual([
+      ['Text True HQ', true], ['Object HQ', false], ['One HQ', false], ['Yes HQ', false],
+    ]);
+  });
   it('only the server may call it', async () => {
     const grants = await rows<{ grantee: string }>(
       `select grantee from information_schema.routine_privileges where routine_name = 'platform_setup_hr' and privilege_type = 'EXECUTE' order by grantee`);
+    expect(grants.map((g) => g.grantee)).not.toContain('authenticated');
+    expect(grants.map((g) => g.grantee)).not.toContain('anon');
+  });
+});
+
+describe('platform_member_removals (removals kept for the platform)', () => {
+  const U_LINKED = '00000000-0000-0000-0000-00000000f001';
+  const U_NOSUB = '00000000-0000-0000-0000-00000000f002';
+  const OWN = '00000000-0000-0000-0000-00000000f0c1';
+  let linked: string;
+  const kept = async () =>
+    rows<{ tenant_id: string; user_id: string; sub: string; attempts: number }>(`select tenant_id, user_id, sub, attempts from platform_member_removals order by id`);
+  beforeAll(async () => {
+    linked = (await setup(PT_GONE, 'Removals Co', 'portal', null, null)).tenant_id;
+    await db.exec(`
+      insert into auth.users (id, email) values ('${U_LINKED}', 'linked@removals.example'), ('${U_NOSUB}', 'nosub@removals.example');
+      insert into identity_links (user_id, pool, sub) values ('${U_LINKED}', 'customers', 'sub-removed');
+      insert into tenants (id, name, slug) values ('${OWN}', 'Own Co', 'own-co-removals');
+      insert into memberships (user_id, tenant_id, role) values
+        ('${U_LINKED}', '${linked}', 'ADMIN'), ('${U_NOSUB}', '${linked}', 'STAFF'), ('${U_LINKED}', '${OWN}', 'STAFF');
+    `);
+  });
+  it('keeps the company and the Figbloom account when a login leaves a linked company', async () => {
+    await db.exec(`delete from memberships where user_id = '${U_LINKED}' and tenant_id = '${linked}'`);
+    expect(await kept()).toEqual([{ tenant_id: linked, user_id: U_LINKED, sub: 'sub-removed', attempts: 0 }]);
+  });
+  it('the account is still there after the login itself is deleted', async () => {
+    await db.exec(`delete from auth.users where id = '${U_LINKED}'`);
+    expect(await kept()).toEqual([{ tenant_id: linked, user_id: U_LINKED, sub: 'sub-removed', attempts: 0 }]);
+  });
+  it('nothing for a login with no Figbloom account, or a company not linked to the platform', async () => {
+    await db.exec(`delete from memberships where user_id = '${U_NOSUB}'`);
+    expect(await kept()).toHaveLength(1);
+  });
+  it('has no foreign key, so it never stops a company or a login from being deleted', async () => {
+    const fks = await rows(`select 1 from information_schema.table_constraints where table_name = 'platform_member_removals' and constraint_type = 'FOREIGN KEY'`);
+    expect(fks).toHaveLength(0);
+  });
+  it('only the server sees it', async () => {
+    const grants = await rows<{ grantee: string }>(
+      `select distinct grantee from information_schema.role_table_grants where table_name = 'platform_member_removals'`);
     expect(grants.map((g) => g.grantee)).not.toContain('authenticated');
     expect(grants.map((g) => g.grantee)).not.toContain('anon');
   });

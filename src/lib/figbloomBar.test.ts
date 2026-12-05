@@ -16,13 +16,15 @@ afterEach(() => {
 });
 
 describe('the switch', () => {
-  it('is off unless VITE_FIGBLOOM_BAR is "on"', () => {
-    vi.stubEnv('VITE_FIGBLOOM_BAR', '');
-    expect(figbloomBarEnabled()).toBe(false);
-    vi.stubEnv('VITE_FIGBLOOM_BAR', 'true');
-    expect(figbloomBarEnabled()).toBe(false);
-    vi.stubEnv('VITE_FIGBLOOM_BAR', 'on');
-    expect(figbloomBarEnabled()).toBe(true);
+  it('is off unless VITE_FIGBLOOM_BAR is on (on, true, yes or 1, as the server reads its switches)', () => {
+    for (const value of ['', 'off', 'false', '0', 'no']) {
+      vi.stubEnv('VITE_FIGBLOOM_BAR', value);
+      expect(figbloomBarEnabled()).toBe(false);
+    }
+    for (const value of ['on', 'true', 'YES', '1', ' on ']) {
+      vi.stubEnv('VITE_FIGBLOOM_BAR', value);
+      expect(figbloomBarEnabled()).toBe(true);
+    }
   });
 });
 
@@ -105,5 +107,18 @@ describe('vercel.json', () => {
   it('adds no other header and keeps the rewrites', () => {
     expect(config.headers).toHaveLength(1);
     expect(config.rewrites.at(-1)).toEqual({ source: '/(.*)', destination: '/index.html' });
+  });
+});
+
+describe('the space kept for the bar (src/index.css)', () => {
+  const css = readFileSync(join(__dirname, '..', 'index.css'), 'utf8');
+  const barCss = css.slice(css.indexOf('html.figbloom-bar-on {'));
+  it("is #root's padding (zoomed with larger text, like the bar), never the body's", () => {
+    expect(barCss).toContain('html.figbloom-bar-on #root { padding-top: var(--figbloom-bar-height); }');
+    expect(barCss).not.toMatch(/body\s*\{[^}]*padding-top/);
+  });
+  it('takes the bar off the full-screen heights, so a page that fits the screen does not scroll', () => {
+    expect(barCss).toContain('--screen-h: calc(100vh / var(--ui-zoom) - var(--figbloom-bar-height));');
+    expect(barCss).toContain('--screen-dvh: calc(100dvh / var(--ui-zoom) - var(--figbloom-bar-height));');
   });
 });

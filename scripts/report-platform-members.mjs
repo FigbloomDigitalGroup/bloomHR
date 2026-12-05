@@ -10,6 +10,9 @@
 // and PLATFORM_API_URL, PLATFORM_TOKEN_URL, PLATFORM_CLIENT_ID, PLATFORM_CLIENT_SECRET (the "hr" service client) for
 // --apply. It does not need PLATFORM_MEMBERS_ENABLED: it is run by hand.
 //
+// It also sends the removals the database kept (platform_member_removals: people deleted from a linked company whose
+// "removed" report hasn't reached the platform yet).
+//
 // Safe to run again at any time: the platform's route is an upsert, so a second run changes nothing; a person whose
 // report failed is simply sent again. It prints company and login IDs and counts, never emails, subs or secrets.
 // Exit code 1 when any report failed (run it again).
@@ -55,8 +58,11 @@ export async function run({ apply, tenant, store, platform, members, log = conso
     totals.planned += send.length;
     log(`- company ${company.id} (platform tenant ${company.platform_tenant_id}): ${active.length} active (${active.filter((p) => p.body.is_admin).length} admin), ${send.length - active.length} removed, ${plan.length - send.length} without a Figbloom account yet`);
     for (const p of plan) log(`    login ${p.user_id}: ${p.skip ? `skip (${p.skip})` : `${p.body.status}${p.body.is_admin ? ", admin" : ""}`}`);
+    const removals = await store.pendingRemovals({ tenantId: company.id });
+    if (removals.length) log(`    ${removals.length} removal(s) kept from earlier: ${removals.map((r) => `login ${r.user_id}`).join(", ")}`);
     if (!apply) {
       totals.skipped += plan.length - send.length;
+      totals.planned += removals.length;
       continue;
     }
     const r = await members.sendPlan(platform, company, plan);
@@ -65,6 +71,13 @@ export async function run({ apply, tenant, store, platform, members, log = conso
     totals.failed += r.failed;
     for (const e of r.errors) log(`    login ${e.user_id}: ${e.outcome}`);
     log(`  sent ${r.sent}, skipped ${r.skipped}, failed ${r.failed}`);
+    if (removals.length) {
+      const k = await members.sendRemovals({ tenantId: company.id, store, platform });
+      totals.sent += k.sent;
+      totals.skipped += k.skipped + k.dropped;
+      totals.failed += k.failed;
+      log(`  removals: sent ${k.sent}, skipped ${k.skipped}, dropped ${k.dropped} (back in the company or company gone), failed ${k.failed}`);
+    }
   }
   log(apply
     ? `Done: ${totals.sent} sent, ${totals.skipped} skipped, ${totals.failed} failed${totals.failed ? " (run it again to send those)" : ""}`

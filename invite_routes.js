@@ -11,6 +11,7 @@ import dotenv from "dotenv";
 import { Resend } from "resend";
 import { authenticate, HttpError, admin, loadCompanyRole, callerModules, roleModules } from "./admin_routes.js";
 import { callerHasModule } from "./authz.js";
+import { switchOn } from "./switches.js";
 import { cognitoSignInEnabled, FigbloomAccountError, figbloomAccounts, randomPassword, sendAccountError } from "./figbloom_accounts.js";
 
 dotenv.config({ path: process.env.ENV_FILE || ".env" });
@@ -233,7 +234,7 @@ router.post("/accept", async (req, res) => {
     await admin.from("invitations").update({ accepted_by: createdUserId }).eq("id", invitation.id);
 
     // the Figbloom platform learns they joined (platform_members.js; never waited for, never fails the acceptance)
-    if (/^(1|true|yes|on)$/i.test(String(process.env.PLATFORM_MEMBERS_ENABLED || "").trim())) {
+    if (switchOn(process.env.PLATFORM_MEMBERS_ENABLED)) {
       const joined = { tenantId: invitation.tenant_id, userId: createdUserId };
       import("./platform_members.js").then((m) => m.reportMember(joined)).catch((err) => console.error("[platform/members]", err?.message || err));
     }

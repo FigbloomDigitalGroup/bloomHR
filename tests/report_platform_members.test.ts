@@ -18,8 +18,8 @@ let members: typeof import('../platform_members.js');
 let PlatformError: new (status: number, code: string, message: string) => Error;
 
 const companies = new Map<string, Row>([
-  [HR1, { id: HR1, name: 'Kiruti Farms', platform_tenant_id: PT }],
-  [HR2, { id: HR2, name: 'Own sign-up Ltd', platform_tenant_id: null }],
+  [HR1, { id: HR1, name: 'Kiruti Farms', status: 'active', platform_tenant_id: PT }],
+  [HR2, { id: HR2, name: 'Own sign-up Ltd', status: 'active', platform_tenant_id: null }],
 ]);
 const memberships = [
   { user_id: 'u-1', tenant_id: HR1, role: 'ADMIN', account_status: 'ACTIVE' },
@@ -27,7 +27,16 @@ const memberships = [
   { user_id: 'u-3', tenant_id: HR1, role: 'STAFF', account_status: 'ACTIVE' },
 ];
 const subs = new Map([['u-1', 'sub-1'], ['u-2', 'sub-2']]);
+let removals: { id: number; tenant_id: string; user_id: string; sub: string; attempts: number }[] = [];
 const store = {
+  pendingRemovals: async ({ tenantId }: { tenantId?: string }) => removals.filter((r) => !tenantId || r.tenant_id === tenantId),
+  dropRemoval: async (id: number) => {
+    removals = removals.filter((r) => r.id !== id);
+  },
+  removalFailed: async (r: { id: number }) => {
+    removals.find((x) => x.id === r.id)!.attempts += 1;
+  },
+  subIsMember: async () => false,
   company: async (id: string) => companies.get(id) ?? null,
   linkedCompanies: async () => [...companies.values()].filter((c) => c.platform_tenant_id),
   membersOf: async (t: string) => memberships.filter((m) => m.tenant_id === t),
@@ -53,6 +62,7 @@ beforeAll(async () => {
 beforeEach(() => {
   calls = [];
   failFor = null;
+  removals = [];
   lines.length = 0;
 });
 
@@ -97,5 +107,27 @@ describe('report-platform-members', () => {
     const t = await run({ apply: true });
     expect(t).toMatchObject({ sent: 1, failed: 1 });
     expect(lines.at(-1)).toContain('run it again');
+  });
+  it('sends the removals the database kept, and keeps a failed one for the next run', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    removals = [{ id: 7, tenant_id: HR1, user_id: 'u-gone', sub: 'sub-gone', attempts: 0 }];
+    const dry = await run({});
+    expect(calls).toEqual([]);
+    expect(dry.planned).toBe(3);
+    const printed = lines.join(' | ');
+    expect(printed).toContain('1 removal(s) kept from earlier: login u-gone');
+    expect(printed).not.toContain('sub-gone');
+
+    failFor = 'sub-gone';
+    const failed = await run({ apply: true });
+    expect(failed.failed).toBe(1);
+    expect(removals).toEqual([{ id: 7, tenant_id: HR1, user_id: 'u-gone', sub: 'sub-gone', attempts: 1 }]);
+
+    failFor = null;
+    calls = [];
+    const t = await run({ apply: true });
+    expect(calls).toContainEqual({ path: `/products/hr/tenants/${HR1}/members`, body: { sub: 'sub-gone', status: 'removed', is_admin: false } });
+    expect(t.failed).toBe(0);
+    expect(removals).toEqual([]);
   });
 });

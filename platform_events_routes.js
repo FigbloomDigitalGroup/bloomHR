@@ -15,9 +15,11 @@
 //                                         With PLATFORM_SETUP_FROM_PROFILE on (ERP/PORTAL_CONTRACT.md 11.3): through
 //                                         platform_setup_hr() instead, which also fills the company in from the
 //                                         event's profile and branches (never over what the company already has),
-//                                         and takes source "portal" / "signup" (setupSource()). With
-//                                         PLATFORM_MEMBERS_ENABLED on, everyone already in the company is reported
-//                                         to the platform after the link (platform_members.js).
+//                                         and makes a Schools company only when the event says Schools (portal,
+//                                         signup, console, payment or no source: a standalone HR company,
+//                                         setupSource()). With PLATFORM_MEMBERS_ENABLED on, reporting everyone
+//                                         already in the company to the platform is started after the link and
+//                                         not waited for (platform_members.js).
 //   <product>.staff.created / .updated    the person's draft employee (platform_upsert_staff()), for each product in
 //                                         STAFF_SOURCES: schools (Figbloom Schools), fleet (Figbloom Fleet,
 //                                         ERP/FLEET_HR_CONTRACT.md), property (Figbloom Property: property managers
@@ -47,6 +49,7 @@ import express from "express";
 import crypto from "node:crypto";
 import { admin } from "./admin_routes.js";
 import { PlatformError, createPlatformClient } from "./platform_client.js";
+import { switchOn } from "./switches.js";
 
 export const TOLERANCE_SECONDS = 5 * 60;
 export const HR_SCOPE = "platform/tenants.write";
@@ -67,8 +70,8 @@ const STAFF_EVENTS = new Set(STAFF_SOURCES.flatMap((p) => [`${p}.staff.created`,
 
 const on = (value) => /^(1|true|yes|on)$/i.test(String(value || "").trim());
 export const eventsEnabled = () => on(process.env.PLATFORM_EVENTS_ENABLED);
-export const setupFromProfileEnabled = (env = process.env) => on(env.PLATFORM_SETUP_FROM_PROFILE);
-const membersOn = (env = process.env) => on(env.PLATFORM_MEMBERS_ENABLED);
+export const setupFromProfileEnabled = (env = process.env) => switchOn(env.PLATFORM_SETUP_FROM_PROFILE);
+const membersOn = (env = process.env) => switchOn(env.PLATFORM_MEMBERS_ENABLED);
 
 // ---- HR's own client on the platform: the "hr" service client
 export const hrClient = createPlatformClient({
@@ -227,29 +230,52 @@ export function enabledSource(data) {
   return "schools";
 }
 
-// where a switch-on came from that is no product whose people HR maps (ERP/PORTAL_CONTRACT.md 6 and 11.4)
-export const STANDALONE_SOURCES = ["portal", "signup"];
+// where a switch-on came from that is no product whose people HR maps (ERP/PORTAL_CONTRACT.md 6 and 11.4). "console"
+// is also what a switch-on with no source at all is taken as (Mike, 2026-12-05: Schools only when it says Schools).
+export const STANDALONE_SOURCES = ["portal", "signup", "console", "payment"];
 
 /**
- * Which product a platform.module.enabled is for, when HR sets the company up from the profile: as enabledSource(),
- * except that a customer's own request on erp.figbloom.org ("portal") or a self sign-up ("signup") with no product's
- * people named is that, not a guess of "schools".
+ * Which product a platform.module.enabled is for, when HR sets the company up from the profile: as enabledSource()
+ * for Fleet and Property, but Schools only when the event names it (source, product or source_module "schools").
+ * Anything else (a customer's request on erp.figbloom.org, a self sign-up, the console, a payment, or no source) is
+ * a standalone HR company, remembered as that source ("console" when none is named).
  */
 export function setupSource(data) {
   const guess = enabledSource(data);
   if (guess !== "schools" || ["source", "product", "source_module"].some((k) => data?.[k] === "schools")) return guess;
-  return STANDALONE_SOURCES.includes(data?.source) ? data.source : guess;
+  // nothing says Schools: a standalone HR company, remembered as where it came from (console when not named)
+  return STANDALONE_SOURCES.includes(data?.source) ? data.source : "console";
 }
 
 const objectOrNull = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null);
 
-/** Reports everyone already in an HR company to the platform (platform_members.js); throws when it may work later. */
-async function reportCompanyMembers(company) {
+/**
+ * Reports everyone already in an HR company to the platform (platform_members.js), with the event's own platform
+ * client. Resolves { sent, skipped, failed }; a failure is logged per person with the command that sends it again.
+ */
+async function reportCompanyMembers(company, platform) {
   const m = await import("./platform_members.js");
   const store = m.supabaseMemberStore();
   const found = await store.company(company.tenant_id);
   if (!found) return null;
-  return m.sendPlan(hrClient, found, await m.planCompany(store, found), { stopOnUnavailable: true });
+  return m.sendPlan(platform, found, await m.planCompany(store, found));
+}
+
+/**
+ * Starts reporting a company's members and doesn't wait: the event is answered once the company is set up and linked,
+ * so a slow or failing platform never makes it time out or be sent again. Never rejects.
+ */
+export function startMemberReport(company, platform, reportMembers = reportCompanyMembers) {
+  return Promise.resolve()
+    .then(() => reportMembers(company, platform))
+    .then((r) => {
+      if (r) console.log(TAG, "members of", company.tenant_id, "sent", r.sent, "skipped", r.skipped, "failed", r.failed);
+      return r;
+    })
+    .catch((err) => {
+      console.error(TAG, `members of company ${company.tenant_id} not reported: ${err?.status ?? ""} ${err?.code ?? ""} ${err?.message || err}. Send again: node scripts/report-platform-members.mjs --tenant ${company.tenant_id} --apply`);
+      return null;
+    });
 }
 
 /**
@@ -285,15 +311,17 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
     // the platform records which HR company this school is; a repeat links again (the same values)
     await platform.call("PUT", `/tenants/${encodeURIComponent(platformTenantId)}/links/hr`,
       { local_tenant_id: company.tenant_id, local_slug: company.slug }, timeoutMs);
-    // everyone already in the company (a company found again; a new one has nobody until the admins accept)
-    const members = membersOn(env) ? await reportMembers(company) : null;
+    // everyone already in the company (a company found again; a new one has nobody until the admins accept): started,
+    // not waited for
+    const members = membersOn(env);
+    if (members) startMemberReport(company, platform, reportMembers);
     const filled = company.profile?.filled?.length ?? 0;
     console.log(TAG, "module.enabled", platformTenantId, company.created ? "created" : "found", company.tenant_id, "invited", company.invited ?? 0,
       ...(fromProfile ? ["profile filled", filled, "branches added", company.profile?.branches_added ?? 0] : []),
-      ...(members ? ["members sent", members.sent, "skipped", members.skipped] : []));
+      ...(members ? ["members report started"] : []));
     const extra = [
       ...(fromProfile ? [`profile: ${filled} field(s) filled, ${company.profile?.branches_added ?? 0} branch(es) added`] : []),
-      ...(members ? [`members: ${members.sent} sent, ${members.skipped} skipped`] : []),
+      ...(members ? ["members report started"] : []),
     ].map((x) => `, ${x}`).join("");
     return company.created
       ? `company ${company.tenant_id} created, ${company.invited ?? 0} admin(s) invited, linked${extra}`

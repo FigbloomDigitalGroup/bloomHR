@@ -21,6 +21,7 @@ import express from "express";
 import crypto from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { admin } from "./admin_routes.js";
+import { switchOn } from "./switches.js";
 import { supabaseHandoffStore } from "./platform_handoff_routes.js";
 
 const TAG = "[cognito]";
@@ -233,7 +234,7 @@ export function createCognitoRouter({
         return refuse(403, "blocked", "This account can't sign in. Ask your HR administrator.");
       }
       console.log(TAG, input.pool, found.newly_linked ? "linked and signed in" : "signed in", found.user_id);
-      if (input.pool === "customers" && /^(1|true|yes|on)$/i.test(String(env.PLATFORM_MEMBERS_ENABLED || "").trim())) {
+      if (input.pool === "customers" && switchOn(env.PLATFORM_MEMBERS_ENABLED)) {
         Promise.resolve()
           .then(() => reportPerson({ userId: found.user_id, sub: claims.sub }))
           .catch((err) => console.error("[platform/members]", err?.message || err));

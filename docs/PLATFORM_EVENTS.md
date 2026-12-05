@@ -227,28 +227,42 @@ HR staging settings). The platform needs the `property` subscriptions (ERP/PROPE
 
 ## The ERP portal, stage 1 (ERP/PORTAL_CONTRACT.md 4.2, 5 and 11.3)
 
-Three parts, each off until its setting is `on`, so merging changes nothing.
+Three parts, each off until its setting is on, so merging changes nothing. Every switch is read the same way
+(`switches.js`, and `src/lib/figbloomBar.ts` for the web app): `on`, `true`, `yes` or `1`, any case.
 
 - **Members** (`PLATFORM_MEMBERS_ENABLED`, server; `platform_members.js`): HR tells the platform who is in each HR
   company linked to a platform tenant, with `PUT /products/hr/tenants/{HR company id}/members { sub, status, is_admin }`.
   A member is a login in the company (a `memberships` row) with a Figbloom account (`identity_links`, customers pool):
-  `active` while the login is ACTIVE there, `removed` when it is suspended, deactivated or deleted; `is_admin` for role
-  ADMIN. Employees without a login, and logins without a Figbloom account, are not sent (HR never reports by email).
+  `active` while the login is ACTIVE there and the company itself is active, `removed` when the login is suspended,
+  deactivated or deleted, or the company is pending, rejected or suspended; `is_admin` for an active ADMIN. Employees without a login, and logins without a Figbloom account, are not sent (HR never reports by email).
   Sent, without waiting and without ever failing the HR action, after: adding someone, changing their role or status,
   removing them (Settings > People, `admin_routes.js`); accepting an invitation as a new login; every Figbloom sign-in
-  (all the person's linked companies); HR switched on for a company. A failure is logged as
-  `[platform/members] not reported: company <id>, login <id> ...` with the command that sends it again.
+  (all the person's linked companies); HR switched on for a company (started after the link and not waited for, so
+  the event is answered at once). A failure is logged as `[platform/members] not reported: company <id>, login <id> ...`
+  with the command that sends it again.
+  Removals: deleting a membership of a linked company keeps the Figbloom account removed from it in
+  `platform_member_removals` (a database trigger, so nothing is looked up before the delete and nothing is lost when
+  the login and its `identity_links` row go too). The removal is sent right after the delete; one that fails stays,
+  with its error, and the backfill sends it again. One whose account is back in the company is dropped unsent.
   Changes made only in the database (accepting an invitation with an existing login, an exit that ends access) are
   sent at the person's next Figbloom sign-in, or by the backfill.
 - **Backfill:** `ENV_FILE=<settings> node scripts/report-platform-members.mjs` prints what it would send (dry run);
-  `--apply` sends it; `--tenant <HR company id>` for one company. Safe to run again.
+  `--apply` sends it, with the kept removals; `--tenant <HR company id>` for one company. Safe to run again.
+- **HR's own companies** (`scripts/register-hr-companies-on-platform.mjs`): companies made in HR itself have no platform
+  tenant. The script lists them (dry run by default). One that looks like a company the platform already has (the same
+  KRA PIN, or the same name ignoring case and spacing, as a company HR is linked to or as another one in the list) is
+  `NEEDS DECISION` and never registered; `--link <HR company id>=<platform tenant id>` links it instead. With `--apply`
+  the clean ones are registered (`PUT /products/hr/organizations/{id}`, its HR status copied once, then
+  `PUT /products/hr/tenants/{id}`), keep their platform tenant, and have their people reported. A product can't search
+  the platform's other companies, so a company another product registered without HR can't be matched.
 - **Set-up from the profile** (`PLATFORM_SETUP_FROM_PROFILE`, server; migration
   `20261205100000_platform_hr_setup_from_profile.sql`): `platform.module.enabled` goes through `platform_setup_hr()`,
   which is `platform_enable_hr()` plus the profile: registration number, contact email and phone, address and KRA PIN
   where the company has none; country, currency and financial year for a company made now; the platform's active
   branches as HR branches (the head office replaces HR's own "Head office" in a new company). Nothing a company already
-  set is overwritten. `source: "portal"` or `"signup"` is remembered as such, with the plain "Company admin" leave
-  chain. The logo is not copied yet.
+  set is overwritten. A Schools company is made only when the event says Schools; any other source (`portal`,
+  `signup`, `console`, `payment`, or none, taken as `console`) is a standalone HR company, remembered as that source,
+  with the plain "Company admin" leave chain. The logo is not copied yet.
 - **The Figbloom bar** (`VITE_FIGBLOOM_BAR` in the web build and `FIGBLOOM_BAR` on the API;
   `src/components/Layout/FigbloomBar.tsx`): the portal's bar across the top of the company app, above HR's own sidebar
   and header. Its Sign out ends HR's session, then the portal's (and so the Figbloom session). While it is on the app

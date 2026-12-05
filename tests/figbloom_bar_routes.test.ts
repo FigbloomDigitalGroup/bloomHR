@@ -23,6 +23,7 @@ const auth = async (req: { headers: Record<string, string> }) => {
   const who = req.headers.authorization?.replace('Bearer ', '');
   if (who === 'jane') return { id: 'u-jane', tenantId: 'hr-1' };
   if (who === 'own') return { id: 'u-own', tenantId: 'hr-2' };
+  if (who === 'left') throw new HttpError(403, 'Your account is not active');
   throw new HttpError(401, 'Missing bearer token');
 };
 
@@ -58,8 +59,29 @@ describe('GET /api/figbloom-bar/context', () => {
     env.FIGBLOOM_BAR = 'on';
     expect((await get('own')).body).toEqual({ sub: null, company: null });
   });
-  it('needs a signed-in person', async () => {
+  it('needs a signed-in person: the error code follows the status', async () => {
     env.FIGBLOOM_BAR = 'on';
-    expect((await get()).status).toBe(401);
+    expect(await get()).toMatchObject({ status: 401, body: { error: { code: 'unauthorized' } } });
+    expect(await get('left')).toMatchObject({ status: 403, body: { error: { code: 'forbidden' } } });
+  });
+  it('reads the switch like every other stage 1 switch (on, true, yes, 1)', async () => {
+    for (const value of ['true', 'YES', '1', ' on ']) {
+      env.FIGBLOOM_BAR = value;
+      expect((await get('jane')).status).toBe(200);
+    }
+    for (const value of ['off', 'false', '0', '']) {
+      env.FIGBLOOM_BAR = value;
+      expect((await get('jane')).status).toBe(404);
+    }
+  });
+});
+
+describe('one reading for every stage 1 switch', () => {
+  it('the web app reads VITE_FIGBLOOM_BAR exactly as the server reads its switches (switches.js)', async () => {
+    const server = await import('../switches.js');
+    const web = await import('../src/lib/figbloomBar');
+    for (const value of ['on', 'On', 'true', 'yes', '1', ' 1 ', 'off', 'false', '0', '', undefined, null, 'enabled']) {
+      expect(web.switchOn(value)).toBe(server.switchOn(value));
+    }
   });
 });

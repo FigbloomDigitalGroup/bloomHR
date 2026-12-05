@@ -3,7 +3,8 @@
 // (/bar/v1/bar.js, the <figbloom-bar> element). HR puts it above its own header (src/components/Layout/FigbloomBar.tsx).
 //
 // Settings (public build settings; none is a secret):
-//   VITE_FIGBLOOM_BAR=on            the switch (with the API's FIGBLOOM_BAR, figbloom_bar_routes.js). Off, or not set:
+//   VITE_FIGBLOOM_BAR=on            the switch (with the API's FIGBLOOM_BAR, figbloom_bar_routes.js; on, true, yes or
+//                                   1, as every stage 1 switch). Off, or not set:
 //                                   no bar, no script, no cookie: HR looks and works as before.
 //   VITE_FIGBLOOM_PORTAL_URL        the portal's address: https://erp.figbloom.org (the default) or, on staging,
 //                                   https://erp-staging.figbloom.org. Only an https *.figbloom.org address is taken.
@@ -21,7 +22,9 @@ export const DEFAULT_PORTAL_URL = 'https://erp.figbloom.org';
 export const PRERENDER_COOKIE = 'figbloom_bar';
 const PORTAL_RE = /^https:\/\/([a-z0-9-]+\.)*figbloom\.org$/;
 
-export const figbloomBarEnabled = (): boolean => import.meta.env.VITE_FIGBLOOM_BAR === 'on';
+/** On, true, yes or 1 (any case): the same reading as the server's switches (switches.js). */
+export const switchOn = (value: unknown): boolean => /^(1|true|yes|on)$/i.test(String(value ?? '').trim());
+export const figbloomBarEnabled = (): boolean => switchOn(import.meta.env.VITE_FIGBLOOM_BAR);
 
 /** The portal's origin: the setting when it is an https figbloom.org address, else erp.figbloom.org. */
 export function portalUrl(setting: string | undefined = import.meta.env.VITE_FIGBLOOM_PORTAL_URL): string {

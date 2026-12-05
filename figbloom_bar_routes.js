@@ -8,12 +8,13 @@
 //               bar's company. null when HR hasn't linked the company to a platform tenant.
 //   Only the caller's own login and current company; never cached.
 //
-// Settings (server only): FIGBLOOM_BAR ("on" to answer; otherwise 404 bar_off). The web app has its own switch,
+// Settings (server only): FIGBLOOM_BAR (on, true, yes or 1 to answer, switches.js; otherwise 404 bar_off). The web app has its own switch,
 // VITE_FIGBLOOM_BAR (src/lib/figbloomBar.ts).
 import express from "express";
 import { admin, authenticate, HttpError } from "./admin_routes.js";
+import { switchOn } from "./switches.js";
 
-export const figbloomBarEnabled = (env = process.env) => String(env.FIGBLOOM_BAR || "").trim().toLowerCase() === "on";
+export const figbloomBarEnabled = (env = process.env) => switchOn(env.FIGBLOOM_BAR);
 
 /** The database (service role), behind a small interface for tests. */
 export function supabaseBarStore(db = admin) {
@@ -31,6 +32,10 @@ export function supabaseBarStore(db = admin) {
   };
 }
 
+const CODES = { 400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict", 429: "too_many_requests" };
+/** The error code for an HttpError's status. */
+export const codeFor = (status) => CODES[status] ?? (status >= 500 ? "server_error" : "error");
+
 /** GET /context (mounted at /api/figbloom-bar). store, auth and env are for tests. */
 export function createFigbloomBarRouter({ store = supabaseBarStore(), auth = authenticate, env = process.env } = {}) {
   const router = express.Router();
@@ -42,7 +47,7 @@ export function createFigbloomBarRouter({ store = supabaseBarStore(), auth = aut
       const [sub, company] = await Promise.all([store.subOf(caller.id), store.platformTenantOf(caller.tenantId)]);
       return res.json({ sub, company });
     } catch (err) {
-      if (err instanceof HttpError) return res.status(err.status).json({ error: { code: "forbidden", message: err.message } });
+      if (err instanceof HttpError) return res.status(err.status).json({ error: { code: codeFor(err.status), message: err.message } });
       console.error("[figbloom-bar]", err?.message || err);
       return res.status(500).json({ error: { code: "server_error", message: "Could not read the bar's details." } });
     }

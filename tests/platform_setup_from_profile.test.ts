@@ -3,11 +3,13 @@
 // platform.module.enabled with the company profile (platform_events_routes.js, ERP/PORTAL_CONTRACT.md 11.3):
 //   PLATFORM_SETUP_FROM_PROFILE off   exactly as before: platform_enable_hr(), the profile ignored
 //   on                                platform_setup_hr() with the profile, the branches and the source
-//   source "portal" / "signup"        passed as that, not guessed as "schools"
-//   PLATFORM_MEMBERS_ENABLED on       everyone already in the company is reported after the link; a failure that may
-//                                     work later fails the event (the platform sends it again)
+//   source                            Schools only when the event says Schools; portal, signup, console, payment or
+//                                     none is a standalone company (decided by Mike, 2026-12-05)
+//   PLATFORM_MEMBERS_ENABLED on       reporting everyone already in the company is started after the link, with the
+//                                     event's platform client, and never waited for: the event is answered at once and
+//                                     a failure never fails it
 // The database is a fake store, the platform a fake client (the SQL is tested in supabase/tests/platform_setup_hr).
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.SUPABASE_URL = 'http://127.0.0.1:9';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service-key';
@@ -38,8 +40,10 @@ const platform = {
 };
 let reported: Row[] = [];
 let reportAnswer: () => Promise<unknown> = async () => ({ sent: 2, skipped: 1, failed: 0, errors: [] });
-const reportMembers = async (company: Row) => {
+let reportedWith: unknown[] = [];
+const reportMembers = async (company: Row, client: unknown) => {
   reported.push(company);
+  reportedWith.push(client);
   return reportAnswer();
 };
 
@@ -57,6 +61,7 @@ beforeEach(() => {
   calls.length = 0;
   platformCalls.length = 0;
   reported = [];
+  reportedWith = [];
   reportAnswer = async () => ({ sent: 2, skipped: 1, failed: 0, errors: [] });
 });
 
@@ -86,7 +91,7 @@ describe('PLATFORM_SETUP_FROM_PROFILE on', () => {
   });
   it('an event without a profile still works (profile and branches null)', async () => {
     await apply({ tenant: { name: 'Plain Co' }, source: 'console' }, env);
-    expect(calls[0].args).toMatchObject({ profile: null, branches: null, source: 'schools' });
+    expect(calls[0].args).toMatchObject({ profile: null, branches: null, source: 'console' });
   });
   it('a refusal without any name', async () => {
     await expect(apply({ profile: {} }, env)).rejects.toMatchObject({ status: 400, code: 'invalid_event' });
@@ -103,28 +108,53 @@ describe('setupSource()', () => {
     expect(mod.setupSource({ source: 'portal', admins: [{ role: 'property_manager' }] })).toBe('property');
     expect(mod.setupSource({ product: 'schools', source: 'portal' })).toBe('schools');
   });
-  it('the console with no hint keeps the old guess', () => {
-    expect(mod.setupSource({ source: 'console' })).toBe('schools');
-    expect(mod.setupSource({})).toBe('schools');
+  it('the console with no product hint is a standalone HR company, not Schools (Mike, 2026-12-05)', () => {
+    expect(mod.setupSource({ source: 'console' })).toBe('console');
+    expect(mod.setupSource({ source: 'payment' })).toBe('payment');
+    expect(mod.setupSource({})).toBe('console');
+    expect(mod.setupSource({ source: 'something-new' })).toBe('console');
+  });
+  it('Schools only when the event says Schools', () => {
+    expect(mod.setupSource({ source: 'schools' })).toBe('schools');
+    expect(mod.setupSource({ source: 'console', source_module: 'schools' })).toBe('schools');
+  });
+  it('a console switch-on is passed to platform_setup_hr as console', async () => {
+    await apply({ source: 'console', tenant: { name: 'Kiruti Farms Limited' } }, { PLATFORM_SETUP_FROM_PROFILE: 'on' });
+    expect(calls[0]).toMatchObject({ fn: 'setupHr', args: { source: 'console' } });
   });
 });
 
 describe('PLATFORM_MEMBERS_ENABLED on', () => {
   const env = { PLATFORM_SETUP_FROM_PROFILE: 'on', PLATFORM_MEMBERS_ENABLED: 'on' };
-  it('reports everyone already in the company after the link', async () => {
+  afterEach(() => vi.restoreAllMocks());
+  it("starts reporting everyone already in the company after the link, with the event's own platform client", async () => {
     const result = await apply({ tenant: { name: 'Kiruti Farms Limited' }, profile: PROFILE }, env);
-    expect(reported).toEqual([expect.objectContaining({ tenant_id: 'hr-1' })]);
-    expect(result).toContain('members: 2 sent, 1 skipped');
+    await vi.waitFor(() => expect(reported).toEqual([expect.objectContaining({ tenant_id: 'hr-1' })]));
+    expect(reportedWith).toEqual([platform]);
+    expect(platformCalls.map((c) => c.path)).toEqual([`/tenants/${PT}/links/hr`]);
+    expect(result).toContain('members report started');
   });
-  it('a platform failure that may work later fails the event, so the platform sends it again', async () => {
+  it('the event is answered without waiting for the report', async () => {
+    let finish: (v: unknown) => void = () => {};
+    reportAnswer = () => new Promise((resolve) => {
+      finish = resolve;
+    });
+    const result = await apply({ tenant: { name: 'Kiruti Farms Limited' } }, env);
+    expect(result).toContain('linked');
+    finish({ sent: 0, skipped: 0, failed: 0, errors: [] });
+  });
+  it('a platform failure never fails the event: it is logged with the command that sends it again', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     reportAnswer = async () => {
       throw new PlatformError(502, 'platform_unavailable', 'down');
     };
-    await expect(apply({ tenant: { name: 'Kiruti Farms Limited' } }, env)).rejects.toBeInstanceOf(PlatformError);
+    await expect(apply({ tenant: { name: 'Kiruti Farms Limited' } }, env)).resolves.toContain('linked');
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    expect(String(error.mock.calls[0])).toContain('node scripts/report-platform-members.mjs --tenant hr-1 --apply');
   });
   it('also with the profile set-up off', async () => {
     await apply({ tenant: { name: 'Kiruti Farms Limited' } }, { PLATFORM_MEMBERS_ENABLED: 'on' });
     expect(calls[0].fn).toBe('enableHr');
-    expect(reported).toHaveLength(1);
+    await vi.waitFor(() => expect(reported).toHaveLength(1));
   });
 });

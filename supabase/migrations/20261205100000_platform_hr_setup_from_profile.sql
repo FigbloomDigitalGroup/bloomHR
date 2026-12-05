@@ -9,9 +9,10 @@
 --
 --   Where a company comes from: a product whose people HR maps (platform_sources(): schools, fleet, property) as
 --   before. p_source 'portal' (a customer asked for HR on erp.figbloom.org) or 'signup' (self sign-up) is no such
---   product: the company is made as for an unknown source, then remembers 'portal' / 'signup' and gets the plain
---   "Company admin" leave chain (Leave Approver, then HR's ADMIN role) instead of the Schools one. A later staff event
---   from a product still corrects it (platform_upsert_staff()). Anything else keeps the old guess (schools).
+--   product, and neither is 'console' or 'payment' (the server sends 'console' when the event names no source: Schools
+--   only when the event says Schools): the company is made as for an unknown source, then remembers that source and
+--   gets the plain "Company admin" leave chain (Leave Approver, then HR's ADMIN role) instead of the Schools one. A later
+--   staff event from a product still corrects it (platform_upsert_staff()).
 --
 --   What the profile fills in. Never anything a company already has: an existing value always wins.
 --     company_profile   registration_no, official_email, official_phone, address_line1, address_line2, city,
@@ -28,7 +29,18 @@
 --     not taken         the logo (the platform's link works for 15 minutes; HR would need its own copy of the file),
 --                       the region, contact names, display name. Named in the summary when the profile has them.
 --
--- Additive: one new function. platform_enable_hr() and every existing company are unchanged.
+-- Removals kept for the platform (platform_members.js): once a login is deleted its Figbloom account (identity_links)
+-- is gone, so a "removed" report that failed could not be sent again. So the database keeps each one:
+--   platform_member_removals   one row per company and Figbloom account removed from it: company, login, account,
+--                              tries and the last error. Server only (service_role); deleted once the platform has it.
+--   memberships_platform_removal
+--                              after a membership is deleted, for a company linked to a platform tenant and a login
+--                              with a Figbloom account: the row above (a repeat refreshes it). Never fails the delete:
+--                              an error is only a warning. Kept whether or not PLATFORM_MEMBERS_ENABLED is on, so
+--                              switching reporting on later still sends them (the backfill).
+--
+-- Additive: two new functions, one table and one trigger. platform_enable_hr() and every existing company are
+-- unchanged.
 
 create or replace function public.platform_hr_country(p_code text) returns text
 language sql immutable as $$
@@ -47,7 +59,7 @@ declare
   r record;
   pr public.company_profile;
   p jsonb := case when jsonb_typeof(p_profile) = 'object' then p_profile else '{}'::jsonb end;
-  v_standalone boolean := p_source in ('portal', 'signup') and not (p_source = any (public.platform_sources()));
+  v_standalone boolean := p_source in ('portal', 'signup', 'console', 'payment') and not (p_source = any (public.platform_sources()));
   v_filled text[] := '{}';
   v_left text[] := '{}';
   v_added int := 0;
@@ -173,7 +185,11 @@ begin
     continue when v_branch_name is null;
     v_address := nullif(concat_ws(', ', nullif(btrim(b ->> 'address_line1'), ''), nullif(btrim(b ->> 'address_line2'), ''),
                                   nullif(btrim(b ->> 'region'), ''), nullif(btrim(b ->> 'postal_code'), '')), '');
-    if r.created and coalesce((b ->> 'is_head_office')::boolean, false) then
+    -- only a JSON true (or the text "true") counts: anything else is not the head office, and never fails the event
+    if r.created and (case jsonb_typeof(b -> 'is_head_office')
+                        when 'boolean' then (b -> 'is_head_office') = 'true'::jsonb
+                        when 'string' then lower(btrim(b ->> 'is_head_office')) = 'true'
+                        else false end) then
       select x.id into v_head from public.branches x
       where x.tenant_id = r.tenant_id and x.is_default and lower(x.name) = 'head office';
       if v_head is not null and not exists (select 1 from public.branches x
@@ -200,5 +216,52 @@ begin
 end $$;
 revoke all on function public.platform_setup_hr(uuid, text, text, jsonb, text, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.platform_setup_hr(uuid, text, text, jsonb, text, jsonb, jsonb) to service_role;
+
+-- ---------------------------------------------------------------------------------------------
+-- removals kept for the platform
+-- ---------------------------------------------------------------------------------------------
+-- no foreign key to tenants: a company being deleted deletes its memberships in the same statement, and the trigger
+-- below must never make that fail (the sender drops a row whose company is gone)
+create table if not exists public.platform_member_removals (
+  id bigint generated always as identity primary key,
+  tenant_id uuid not null,
+  user_id uuid not null,
+  sub text not null,
+  attempts integer not null default 0,
+  last_error text,
+  last_tried_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (tenant_id, sub)
+);
+alter table public.platform_member_removals enable row level security;
+-- server only (no grants below); the company's own policy as every company table has (platform_event_outbox's)
+drop policy if exists tenant_isolation on public.platform_member_removals;
+create policy tenant_isolation on public.platform_member_removals as restrictive for all
+  using (tenant_id = (select public.current_tenant_id()))
+  with check (tenant_id = (select public.current_tenant_id()));
+revoke all on table public.platform_member_removals from public, anon, authenticated;
+grant select, insert, update, delete on table public.platform_member_removals to service_role;
+
+create or replace function public.platform_note_member_removal() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  begin
+    insert into public.platform_member_removals (tenant_id, user_id, sub)
+    select old.tenant_id, old.user_id, l.sub
+    from public.identity_links l
+    where l.user_id = old.user_id and l.pool = 'customers'
+      and exists (select 1 from public.tenants t where t.id = old.tenant_id and t.platform_tenant_id is not null)
+    on conflict (tenant_id, sub) do update
+      set user_id = excluded.user_id, attempts = 0, last_error = null, last_tried_at = null, created_at = now();
+  exception when others then
+    raise warning 'platform_member_removals: % (company %, login %)', sqlerrm, old.tenant_id, old.user_id;
+  end;
+  return null;
+end $$;
+revoke all on function public.platform_note_member_removal() from public, anon, authenticated;
+
+drop trigger if exists memberships_platform_removal on public.memberships;
+create trigger memberships_platform_removal after delete on public.memberships
+  for each row execute function public.platform_note_member_removal();
 
 notify pgrst, 'reload schema';

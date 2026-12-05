@@ -4,6 +4,7 @@
 import express from "express";
 import dotenv from "dotenv";
 import { createClient } from "@supabase/supabase-js";
+import { switchOn } from "./switches.js";
 
 dotenv.config({ path: process.env.ENV_FILE || ".env" });
 
@@ -56,7 +57,7 @@ const banDuration = (status) => (status === "ACTIVE" ? "none" : status === "SUSP
 
 // Tells the Figbloom platform who is in the company (platform_members.js, ERP/PORTAL_CONTRACT.md 4.2), when
 // PLATFORM_MEMBERS_ENABLED is on. Never waited for, and it never fails the action: a failure is logged there.
-const reportingMembers = () => /^(1|true|yes|on)$/i.test(String(process.env.PLATFORM_MEMBERS_ENABLED || "").trim());
+const reportingMembers = () => switchOn(process.env.PLATFORM_MEMBERS_ENABLED);
 function reportToPlatform(args) {
   if (!reportingMembers()) return;
   import("./platform_members.js")
@@ -542,8 +543,6 @@ router.delete(
   guard(["role-permissions"], async (req, res, caller) => {
     if (req.params.id === caller.id) throw new HttpError(400, "You cannot delete your own account");
     await loadTenantProfile(req.params.id, caller);
-    // their Figbloom account, read first: deleting the login below also deletes its link (only when reporting is on)
-    const sub = reportingMembers() ? await import("./platform_members.js").then((m) => m.subBeforeRemoval(req.params.id), () => null) : null;
     // Leave this company; the login itself goes only when it belongs to no other company.
     const { error: leaveError } = await admin.from("memberships").delete().eq("user_id", req.params.id).eq("tenant_id", caller.tenantId);
     if (leaveError) throw leaveError;
@@ -554,7 +553,13 @@ router.delete(
       if (error) throw new HttpError(error.status === 404 ? 404 : 400, error.message);
       await admin.from("user_profiles").delete().eq("user_id", req.params.id);
     }
-    if (sub) reportToPlatform({ tenantId: caller.tenantId, userId: req.params.id, sub });
+    // the database kept the removal with their Figbloom account (platform_member_removals): send it now; a failure stays
+    // there for the backfill
+    if (reportingMembers()) {
+      import("./platform_members.js")
+        .then((m) => m.reportRemoval({ tenantId: caller.tenantId, userId: req.params.id }))
+        .catch((err) => console.error("[platform/members]", `removal of login ${req.params.id} from company ${caller.tenantId} kept for the backfill:`, err?.message || err));
+    }
     res.json({ ok: true });
   })
 );

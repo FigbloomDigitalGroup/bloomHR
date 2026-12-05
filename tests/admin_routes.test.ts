@@ -25,7 +25,7 @@ const state = vi.hoisted(() => ({
   // what was told to the Figbloom platform (platform_members.js, mocked below)
   reports: [] as Record<string, unknown>[],
   reportFails: false,
-  subLookups: [] as string[],
+  removals: [] as Record<string, unknown>[],
 }));
 
 vi.mock('../platform_members.js', () => ({
@@ -34,9 +34,10 @@ vi.mock('../platform_members.js', () => ({
     if (state.reportFails) throw new Error('the platform is down');
     return 'sent';
   },
-  subBeforeRemoval: async (userId: string) => {
-    state.subLookups.push(userId);
-    return `sub-of-${userId}`;
+  reportRemoval: async (args: Record<string, unknown>) => {
+    state.removals.push(args);
+    if (state.reportFails) throw new Error('the platform is down');
+    return { sent: 1, skipped: 0, failed: 0, dropped: 0 };
   },
 }));
 
@@ -495,7 +496,7 @@ describe('telling the Figbloom platform who is in the company (PLATFORM_MEMBERS_
   beforeEach(() => {
     state.reports = [];
     state.reportFails = false;
-    state.subLookups = [];
+    state.removals = [];
     delete process.env.PLATFORM_MEMBERS_ENABLED;
   });
   afterAll(() => {
@@ -509,7 +510,7 @@ describe('telling the Figbloom platform who is in the company (PLATFORM_MEMBERS_
     expect((await call('DELETE', '/users/staff-a', 'admin-a')).status).toBe(200);
     await settle();
     expect(state.reports).toEqual([]);
-    expect(state.subLookups).toEqual([]);
+    expect(state.removals).toEqual([]);
   });
   it('adding someone reports them after the add succeeded', async () => {
     process.env.PLATFORM_MEMBERS_ENABLED = 'on';
@@ -527,11 +528,20 @@ describe('telling the Figbloom platform who is in the company (PLATFORM_MEMBERS_
     expect((await call('PATCH', '/users/staff-a', 'admin-a', { role: 'ADMIN' })).status).toBe(200);
     await vi.waitFor(() => expect(state.reports).toEqual([{ tenantId: TENANT_A, userId: 'staff-a' }]));
   });
-  it('removing someone reports them with the sub read before the login went', async () => {
+  it('removing someone sends the removal the database kept, after the delete (no lookup before it)', async () => {
     process.env.PLATFORM_MEMBERS_ENABLED = 'on';
     expect((await call('DELETE', '/users/staff-a', 'admin-a')).status).toBe(200);
-    expect(state.subLookups).toEqual(['staff-a']);
-    await vi.waitFor(() => expect(state.reports).toEqual([{ tenantId: TENANT_A, userId: 'staff-a', sub: 'sub-of-staff-a' }]));
+    await vi.waitFor(() => expect(state.removals).toEqual([{ tenantId: TENANT_A, userId: 'staff-a' }]));
+    expect(state.reports).toEqual([]);
+  });
+  it('a failed removal report never fails the delete', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    state.reportFails = true;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await call('DELETE', '/users/staff-a', 'admin-a')).status).toBe(200);
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    expect(String(error.mock.calls.at(-1))).toContain('kept for the backfill');
+    error.mockRestore();
   });
   it('a platform failure never fails the HR action', async () => {
     process.env.PLATFORM_MEMBERS_ENABLED = 'on';
