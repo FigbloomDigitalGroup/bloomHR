@@ -122,3 +122,18 @@ describe('the space kept for the bar (src/index.css)', () => {
     expect(barCss).toContain('--screen-dvh: calc(100dvh / var(--ui-zoom) - var(--figbloom-bar-height));');
   });
 });
+
+describe("the bar among HR's layers (src/index.css, App.tsx)", () => {
+  const css = readFileSync(join(__dirname, '..', 'index.css'), 'utf8');
+  const app = readFileSync(join(__dirname, '..', 'App.tsx'), 'utf8');
+  it("sits below HR's modals and drawers (z-50): at the backdrops' layer, 40", () => {
+    const rule = css.split(/\r?\n/).find((l) => l.startsWith('figbloom-bar.hr-figbloom-bar {'))!;
+    const z = Number(/z-index: (\d+)/.exec(rule)![1]);
+    expect(z).toBeGreaterThanOrEqual(40);
+    expect(z).toBeLessThan(50);
+  });
+  it('toasts start below the bar while it is on', () => {
+    expect(app).toContain("top: 'calc(20px + var(--figbloom-bar-height, 0px))'");
+  });
+});
+

@@ -22,6 +22,8 @@ const PT_FLEET = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e06';
 const PT_CONSOLE = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e07';
 const PT_ODD = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e08';
 const PT_GONE = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e09';
+const PT_OWN = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e11';
+const PT_OWN_SCHOOL = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4e12';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the functions' JSON answers
 type J = any;
@@ -79,6 +81,8 @@ describe('a company made from the profile', () => {
     expect(r.profile.filled).toEqual(expect.arrayContaining(['registration_no', 'contact_email', 'contact_phone', 'address_line1', 'city',
       'postal_code', 'country', 'currency', 'financial_year_start_month', 'tax_pin']));
     expect(r.profile.left).toEqual(['region', 'display_name']);
+    // the head office renames HR's own "Head office" (not an added branch); Arusha is added; the closed shed is not
+    expect(r.profile).toMatchObject({ branches_added: 1, head_office_renamed: true });
   });
   it('the head office becomes HR\'s default branch; other active branches are added; closed ones are not', async () => {
     expect(await branches(tenant)).toEqual([
@@ -91,7 +95,7 @@ describe('a company made from the profile', () => {
     const r = await setup(PT_NEW, 'Kiruti Farms Limited', 'console', PROFILE, BRANCHES, [{ email: 'owner@kiruti.example' }]);
     expect(r).toMatchObject({ tenant_id: tenant, created: false, invited: 0 });
     expect(r.profile.filled).toEqual([]);
-    expect(r.profile.branches_added).toBe(0);
+    expect(r.profile).toMatchObject({ branches_added: 0, head_office_renamed: false });
     expect([await companyProfile(tenant), await pin(tenant), await branches(tenant)]).toEqual(before);
   });
 });
@@ -136,6 +140,26 @@ describe('where the switch-on came from', () => {
     const r = await setup(PT_CONSOLE, 'Console Co', 'console', null, null);
     expect(await source(r.tenant_id)).toBe('console');
     expect(await steps(r.tenant_id)).toEqual([['leave_approver', null, null], ['role', 'ADMIN', 'Company admin']]);
+  });
+  it('a company HR made itself and registered (no source yet) switched on from the console: console, never Schools', async () => {
+    const OWN = '00000000-0000-0000-0000-00000000f0d1';
+    await db.exec(`insert into tenants (id, name, slug, platform_tenant_id) values ('${OWN}', 'Own Registered Ltd', 'own-registered', '${PT_OWN}')`);
+    const before = await steps(OWN);
+    const r = await setup(PT_OWN, 'Own Registered Ltd', 'console', null, null);
+    expect(r).toMatchObject({ tenant_id: OWN, created: false });
+    expect(await source(OWN)).toBe('console');
+    expect(await steps(OWN)).toEqual(before);
+  });
+  it('a found company with no source and an explicit Schools event still becomes Schools', async () => {
+    const OWN = '00000000-0000-0000-0000-00000000f0d2';
+    await db.exec(`insert into tenants (id, name, slug, platform_tenant_id) values ('${OWN}', 'Own School Ltd', 'own-school', '${PT_OWN_SCHOOL}')`);
+    await setup(PT_OWN_SCHOOL, 'Own School Ltd', 'schools', null, null);
+    expect(await source(OWN)).toBe('schools');
+  });
+  it('a found company keeps a source it already has', async () => {
+    await setup(PT_FLEET, 'Fleet Co', 'fleet', null, null);
+    const r = await setup(PT_FLEET, 'Fleet Co', 'console', null, null);
+    expect(await source(r.tenant_id)).toBe('fleet');
   });
   it('a product HR maps keeps its own (fleet)', async () => {
     const r = await setup(PT_FLEET, 'Fleet Co', 'fleet', null, null);

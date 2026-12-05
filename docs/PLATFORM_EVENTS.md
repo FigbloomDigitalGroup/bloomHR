@@ -244,6 +244,10 @@ Three parts, each off until its setting is on, so merging changes nothing. Every
   `platform_member_removals` (a database trigger, so nothing is looked up before the delete and nothing is lost when
   the login and its `identity_links` row go too). The removal is sent right after the delete; one that fails stays,
   with its error, and the backfill sends it again. One whose account is back in the company is dropped unsent.
+  Only the platform's documented "nothing to send" answers are skipped (`matched: false`, 404 `user_not_found`); any
+  other 4xx is a failure, kept and sent again (the backfill exits 1). A 404 `tenant_not_found` (HR has the platform
+  tenant but the platform has no link yet, e.g. a `--link` waiting for the console) keeps the removal until the link
+  exists.
   Changes made only in the database (accepting an invitation with an existing login, an exit that ends access) are
   sent at the person's next Figbloom sign-in, or by the backfill.
 - **Backfill:** `ENV_FILE=<settings> node scripts/report-platform-members.mjs` prints what it would send (dry run);
@@ -254,18 +258,21 @@ Three parts, each off until its setting is on, so merging changes nothing. Every
   `NEEDS DECISION` and never registered; `--link <HR company id>=<platform tenant id>` links it instead. With `--apply`
   the clean ones are registered (`PUT /products/hr/organizations/{id}`, its HR status copied once, then
   `PUT /products/hr/tenants/{id}`), keep their platform tenant, and have their people reported. A product can't search
-  the platform's other companies, so a company another product registered without HR can't be matched.
+  the platform's other companies, so a company another product registered without HR can't be matched. HR's internal
+  companies (plan `internal`, such as the default company) are never listed.
 - **Set-up from the profile** (`PLATFORM_SETUP_FROM_PROFILE`, server; migration
   `20261205100000_platform_hr_setup_from_profile.sql`): `platform.module.enabled` goes through `platform_setup_hr()`,
   which is `platform_enable_hr()` plus the profile: registration number, contact email and phone, address and KRA PIN
   where the company has none; country, currency and financial year for a company made now; the platform's active
   branches as HR branches (the head office replaces HR's own "Head office" in a new company). Nothing a company already
-  set is overwritten. A Schools company is made only when the event says Schools; any other source (`portal`,
+  set is overwritten. A company that already exists with no source yet (one HR made itself and registered) takes the
+  event's standalone source too, never `schools`. A Schools company is made only when the event says Schools; any other source (`portal`,
   `signup`, `console`, `payment`, or none, taken as `console`) is a standalone HR company, remembered as that source,
   with the plain "Company admin" leave chain. The logo is not copied yet.
 - **The Figbloom bar** (`VITE_FIGBLOOM_BAR` in the web build and `FIGBLOOM_BAR` on the API;
   `src/components/Layout/FigbloomBar.tsx`): the portal's bar across the top of the company app, above HR's own sidebar
-  and header. Its Sign out ends HR's session, then the portal's (and so the Figbloom session). While it is on the app
+  and header, below HR's dialogs and drawers (z-index 40, the backdrops' layer) and above its pages; toasts start below
+  it. Its Sign out ends HR's session, then the portal's (and so the Figbloom session). While it is on the app
   sets the cookie `figbloom_bar=on`, and Vercel then sends `Supports-Loading-Mode: credentialed-prerender` (vercel.json),
   so switching from another product can be prerendered. HR sends no Content Security Policy, so nothing else is needed;
   `barCspSources()` lists what a future policy must allow.

@@ -153,7 +153,9 @@ const AppToaster = () => (
   <Toaster
     position="top-right"
     containerStyle={{
-      top: 20,
+      // below the Figbloom bar while it is on (the variable is set only then: src/index.css), so a toast never covers
+      // the bar's account menu and Sign out
+      top: 'calc(20px + var(--figbloom-bar-height, 0px))',
       right: 20,
     }}
     reverseOrder={false}

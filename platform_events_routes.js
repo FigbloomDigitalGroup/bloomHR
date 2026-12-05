@@ -317,10 +317,10 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
     if (members) startMemberReport(company, platform, reportMembers);
     const filled = company.profile?.filled?.length ?? 0;
     console.log(TAG, "module.enabled", platformTenantId, company.created ? "created" : "found", company.tenant_id, "invited", company.invited ?? 0,
-      ...(fromProfile ? ["profile filled", filled, "branches added", company.profile?.branches_added ?? 0] : []),
+      ...(fromProfile ? ["profile filled", filled, "branches added", company.profile?.branches_added ?? 0, "head office renamed", !!company.profile?.head_office_renamed] : []),
       ...(members ? ["members report started"] : []));
     const extra = [
-      ...(fromProfile ? [`profile: ${filled} field(s) filled, ${company.profile?.branches_added ?? 0} branch(es) added`] : []),
+      ...(fromProfile ? [`profile: ${filled} field(s) filled, ${company.profile?.branches_added ?? 0} branch(es) added${company.profile?.head_office_renamed ? ", head office renamed" : ""}`] : []),
       ...(members ? ["members report started"] : []),
     ].map((x) => `, ${x}`).join("");
     return company.created

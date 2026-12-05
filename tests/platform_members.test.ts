@@ -107,6 +107,16 @@ describe('reportMember()', () => {
     expect(await mod.reportMember({ tenantId: 'hr-1', userId: 'u-admin', ...deps, env: ON as never })).toBe('skipped: tenant_not_found');
     expect(warn).toHaveBeenCalled();
   });
+  it('only the documented answers are skips; any other 4xx is a failure (sent again)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    platform.answer = () => new PlatformError(404, 'user_not_found', 'No Figbloom account has this sub');
+    expect(await mod.reportMember({ tenantId: 'hr-1', userId: 'u-admin', ...deps, env: ON as never })).toBe('skipped: user_not_found');
+    for (const [status, code] of [[400, 'bad_request'], [401, 'unauthorized'], [403, 'forbidden'], [404, 'route_not_found'], [409, 'conflict'], [422, 'invalid']] as const) {
+      platform.answer = () => new PlatformError(status, code, 'refused');
+      expect(await mod.reportMember({ tenantId: 'hr-1', userId: 'u-admin', ...deps, env: ON as never })).toBe('failed');
+    }
+  });
   it('never rejects: a platform failure is logged with the IDs and the command that sends it again', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     platform.answer = () => new PlatformError(502, 'platform_unavailable', 'down');
@@ -166,6 +176,28 @@ describe('removals kept by the database (platform_member_removals)', () => {
     expect(removals).toMatchObject([{ id: 1, attempts: 1, last_error: expect.stringContaining('503') }]);
     expect(String(error.mock.calls[0])).toContain('node scripts/report-platform-members.mjs --tenant hr-1 --apply');
     expect(String(error.mock.calls[0])).not.toContain('sub-deleted');
+  });
+  it('any other 4xx keeps the removal, with its error, as failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    platform.answer = () => new PlatformError(403, 'forbidden', 'This client may not');
+    const r = await mod.sendRemovals({ store: removalStore as never, platform: platform as never });
+    expect(r).toMatchObject({ sent: 0, failed: 1, dropped: 0 });
+    expect(removals).toMatchObject([{ id: 1, attempts: 1, last_error: expect.stringContaining('403 forbidden') }]);
+  });
+  it('404 tenant_not_found (HR has the platform tenant, the platform no link yet): kept until the link exists', async () => {
+    platform.answer = () => new PlatformError(404, 'tenant_not_found', 'No customer account is linked');
+    const r = await mod.sendRemovals({ store: removalStore as never, platform: platform as never });
+    expect(r).toMatchObject({ sent: 0, failed: 0, dropped: 0, waiting: 1 });
+    expect(removals).toMatchObject([{ id: 1, last_error: expect.stringContaining('tenant_not_found') }]);
+    platform.answer = null;
+    expect(await mod.sendRemovals({ store: removalStore as never, platform: platform as never })).toMatchObject({ sent: 1 });
+    expect(removals).toEqual([]);
+  });
+  it('404 user_not_found is a permanent refusal: dropped', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    platform.answer = () => new PlatformError(404, 'user_not_found', 'No Figbloom account has this sub');
+    expect(await mod.sendRemovals({ store: removalStore as never, platform: platform as never })).toMatchObject({ skipped: 1 });
+    expect(removals).toEqual([]);
   });
   it('dropped without sending when the same Figbloom account is back in the company, or the company is not linked', async () => {
     db.subs.set('u-again', 'sub-deleted');

@@ -619,4 +619,8 @@ html.figbloom-bar-on {
 }
 html.figbloom-bar-on #root { padding-top: var(--figbloom-bar-height); }
 html.figbloom-bar-on #app-sidebar { top: var(--figbloom-bar-height); }
-figbloom-bar.hr-figbloom-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 60; display: block; height: var(--figbloom-bar-height, 48px); }
+/* z-index 40: the layer of HR's backdrops (fixed inset-0 z-40, later in the page, so they still cover it) and below its
+   modals and drawers (z-50), its menus (z-[60], z-[100]) and toasts: a dialog's header and close button are never under
+   the bar, and the bar can't be clicked while a dialog or the phone menu is open. The sidebar (z-50) starts below the
+   bar, so the two never overlap. */
+figbloom-bar.hr-figbloom-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 40; display: block; height: var(--figbloom-bar-height, 48px); }

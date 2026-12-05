@@ -17,6 +17,8 @@
 //                    HR then keeps the platform tenant (tenants.platform_tenant_id) and reports the company's people
 //                    (platform_members.js).
 //   skipped          rejected in HR: not registered.
+// HR's own internal companies (plan "internal", such as the default company 00000000-0000-0000-0000-000000000001 that
+// holds the template roles) are never listed: they are no customer.
 //
 // What the platform can be asked: a product can't list or search the platform's companies (GET /organizations and
 // GET /tenants/{id} are the console's only), and it can read a company's profile only once it is linked to it. So the
@@ -41,6 +43,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const ORG_STATUSES = ["pending", "active", "suspended"];
 const TIMEOUT_MS = 10 * 1000;
+export const INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001";
+/** HR's own internal companies: never a customer, never registered. */
+export const isInternal = (c) => c.id === INTERNAL_TENANT || String(c.plan ?? "").toLowerCase() === "internal";
 
 export function parseArgs(argv) {
   const args = { apply: false, links: [], help: false, error: null };
@@ -92,7 +97,7 @@ export async function knownPlatformCompanies(companies, platform, log) {
  * why lists the likely matches (platform tenant or HR company ids, and what matched).
  */
 export function classify(companies, known) {
-  const open = companies.filter((c) => !c.platform_tenant_id);
+  const open = companies.filter((c) => !c.platform_tenant_id && !isInternal(c));
   return open.map((c) => {
     if (c.status === "rejected") return { company: c, state: "skipped", why: ["rejected in HR"] };
     const name = nameKey(c.name);
@@ -141,7 +146,7 @@ const describe = (err) => `${err?.status ?? ""} ${err?.code ?? ""} ${err?.messag
  */
 export async function run({ apply, links = [], store, platform, members, memberStore, log = console.log }) {
   const totals = { unlinked: 0, clean: 0, needs_decision: 0, skipped: 0, registered: 0, linked: 0, waiting_for_console: 0, failed: 0 };
-  const companies = await store.companies();
+  const companies = (await store.companies()).filter((c) => !isInternal(c));
   const byId = new Map(companies.map((c) => [c.id, c]));
   const known = await knownPlatformCompanies(companies, platform, log);
   const sorted = classify(companies, known);
@@ -230,15 +235,15 @@ export async function run({ apply, links = [], store, platform, members, memberS
 }
 
 /** HR's companies (service role). */
-export function supabaseCompanyStore(db) {
+export function supabaseCompanyStore(db, readAll) {
   const check = (what, { data, error }) => {
     if (error) throw new Error(`${what}: ${error.message || "failed"}`);
     return data;
   };
   return {
     async companies() {
-      const tenants = check("tenants", await db.from("tenants").select("id, name, slug, status, created_at, platform_tenant_id").order("created_at").range(0, 9999)) ?? [];
-      const pins = check("company_payroll_settings", await db.from("company_payroll_settings").select("tenant_id, employer_kra_pin").range(0, 9999)) ?? [];
+      const tenants = await readAll(() => db.from("tenants").select("id, name, slug, plan, status, created_at, platform_tenant_id").order("created_at").order("id"), "tenants");
+      const pins = await readAll(() => db.from("company_payroll_settings").select("tenant_id, employer_kra_pin").order("tenant_id"), "company_payroll_settings");
       const pinOf = new Map(pins.map((p) => [p.tenant_id, p.employer_kra_pin]));
       return tenants.map((t) => ({ ...t, kra_pin: pinOf.get(t.id) ?? null }));
     },
@@ -268,7 +273,8 @@ async function main() {
     console.error("Set PLATFORM_API_URL, PLATFORM_TOKEN_URL, PLATFORM_CLIENT_ID and PLATFORM_CLIENT_SECRET (also needed for the dry run, to read the linked companies' profiles).");
     process.exit(1);
   }
-  const totals = await run({ ...args, store: supabaseCompanyStore(admin), platform: hrClient, members, memberStore: members.supabaseMemberStore() });
+  const { readAll } = await import("../db_pages.js");
+  const totals = await run({ ...args, store: supabaseCompanyStore(admin, readAll), platform: hrClient, members, memberStore: members.supabaseMemberStore() });
   process.exit(totals.failed ? 1 : 0);
 }
 

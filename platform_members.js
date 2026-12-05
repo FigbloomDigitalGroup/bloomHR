@@ -36,6 +36,7 @@ import { admin } from "./admin_routes.js";
 import { PlatformError } from "./platform_client.js";
 import { hrClient } from "./platform_events_routes.js";
 import { switchOn } from "./switches.js";
+import { readAll } from "./db_pages.js";
 
 const TAG = "[platform/members]";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,10 +61,9 @@ export function supabaseMemberStore(db = admin) {
     async company(tenantId) {
       return check("tenants", await client().from("tenants").select("id, name, status, platform_tenant_id").eq("id", tenantId).maybeSingle()) ?? null;
     },
-    /** Every HR company linked to a platform tenant. */
+    /** Every HR company linked to a platform tenant (every page). */
     async linkedCompanies() {
-      const rows = check("tenants", await client().from("tenants").select("id, name, status, platform_tenant_id").not("platform_tenant_id", "is", null).order("created_at"));
-      return rows ?? [];
+      return readAll(() => client().from("tenants").select("id, name, status, platform_tenant_id").not("platform_tenant_id", "is", null).order("created_at").order("id"), "tenants");
     },
     /** One login's membership in one company: { user_id, tenant_id, role, account_status } or null. */
     async membership(tenantId, userId) {
@@ -71,18 +71,20 @@ export function supabaseMemberStore(db = admin) {
     },
     /** Every membership of one login. */
     async membershipsOf(userId) {
-      return check("memberships", await client().from("memberships").select("user_id, tenant_id, role, account_status").eq("user_id", userId)) ?? [];
+      return readAll(() => client().from("memberships").select("user_id, tenant_id, role, account_status").eq("user_id", userId).order("tenant_id"), "memberships");
     },
     /** Every login in one company. */
     async membersOf(tenantId) {
-      return check("memberships", await client().from("memberships").select("user_id, tenant_id, role, account_status").eq("tenant_id", tenantId).order("created_at").range(0, 9999)) ?? [];
+      return readAll(() => client().from("memberships").select("user_id, tenant_id, role, account_status").eq("tenant_id", tenantId).order("created_at").order("user_id"), "memberships");
     },
     /** Removals not sent yet (platform_member_removals), oldest first: of one company, or of one login in it. */
     async pendingRemovals({ tenantId = null, userId = null } = {}) {
-      let q = client().from("platform_member_removals").select("id, tenant_id, user_id, sub, attempts").order("id").range(0, 9999);
-      if (tenantId) q = q.eq("tenant_id", tenantId);
-      if (userId) q = q.eq("user_id", userId);
-      return check("platform_member_removals", await q) ?? [];
+      return readAll(() => {
+        let q = client().from("platform_member_removals").select("id, tenant_id, user_id, sub, attempts").order("id");
+        if (tenantId) q = q.eq("tenant_id", tenantId);
+        if (userId) q = q.eq("user_id", userId);
+        return q;
+      }, "platform_member_removals");
     },
     async dropRemoval(id) {
       check("platform_member_removals", await client().from("platform_member_removals").delete().eq("id", id));
@@ -129,19 +131,25 @@ const linked = (company) => !!company && typeof company.platform_tenant_id === "
 const membersPath = (tenantId) => `/products/hr/tenants/${encodeURIComponent(tenantId)}/members`;
 
 /**
- * Sends one person's state in one company. Resolves "sent", or "skipped: <why>" for what the platform refuses for good
- * (no link for this company, not a Figbloom account); rejects with the PlatformError when it may work later.
+ * Sends one person's state in one company. Resolves "sent", or one of the platform's documented answers that mean
+ * "nothing to send" (ERP/PORTAL_CONTRACT.md 4.2, the members route):
+ *   "skipped: no Figbloom account"   200 { matched: false }
+ *   "skipped: user_not_found"         404 user_not_found: the sub is no Figbloom account (permanent)
+ *   "skipped: tenant_not_found"       404 tenant_not_found: the platform has no link for this company YET (it may get
+ *                                     one: a kept removal waits for it, see sendRemovals())
+ * Rejects with the error for anything else, any other 4xx included, so it is counted as failed and sent again.
  */
 export async function sendMember(platform, tenantId, body, timeoutMs = REPORT_TIMEOUT_MS) {
   try {
     const r = await platform.call("PUT", membersPath(tenantId), body, timeoutMs);
     return r?.matched === false ? "skipped: no Figbloom account" : "sent";
   } catch (err) {
-    if (err instanceof PlatformError && err.status === 404) return `skipped: ${err.code}`;
-    if (err instanceof PlatformError && err.status >= 400 && err.status < 500 && ![408, 425, 429].includes(err.status)) return `skipped: ${err.code}`;
+    if (err instanceof PlatformError && err.status === 404 && PERMANENT_404.has(err.code)) return `skipped: ${err.code}`;
     throw err;
   }
 }
+const PERMANENT_404 = new Set(["user_not_found", "tenant_not_found"]);
+export const WAITING_FOR_LINK = "skipped: tenant_not_found";
 
 const describeError = (err) => (err instanceof PlatformError ? `${err.status} ${err.code}: ${err.message}` : String(err?.message || err));
 
@@ -197,11 +205,12 @@ export async function reportPerson({ userId, sub, store = supabaseMemberStore(),
 
 /**
  * Sends the removals the database kept: of one company (tenantId), of one login in it (and userId), or all. Each one
- * the platform has (or refuses for good) is deleted; a failed one stays for the next run, with its error. Resolves
- * { sent, skipped, failed, dropped }; never rejects for one removal.
+ * the platform has (or refuses for good: no such Figbloom account) is deleted. A failed one (any other error, any
+ * other 4xx too) stays for the next run, with its error; so does one the platform has no link for yet (404
+ * tenant_not_found: waiting). Resolves { sent, skipped, failed, dropped, waiting }; never rejects for one removal.
  */
 export async function sendRemovals({ tenantId = null, userId = null, store = supabaseMemberStore(), platform = hrClient, timeoutMs = REPORT_TIMEOUT_MS } = {}) {
-  const result = { sent: 0, skipped: 0, failed: 0, dropped: 0 };
+  const result = { sent: 0, skipped: 0, failed: 0, dropped: 0, waiting: 0 };
   for (const r of await store.pendingRemovals({ tenantId, userId })) {
     try {
       const company = await store.company(r.tenant_id);
@@ -217,6 +226,13 @@ export async function sendRemovals({ tenantId = null, userId = null, store = sup
         continue;
       }
       const outcome = await sendMember(platform, r.tenant_id, { sub: r.sub, status: "removed", is_admin: false }, timeoutMs);
+      if (outcome === WAITING_FOR_LINK) {
+        // HR has the platform tenant but the platform has no link yet (register script --link waiting for the
+        // console): kept until the link exists
+        result.waiting += 1;
+        await store.removalFailed(r, "404 tenant_not_found: kept until the platform links this company to HR");
+        continue;
+      }
       if (outcome === "sent") result.sent += 1;
       else {
         result.skipped += 1;

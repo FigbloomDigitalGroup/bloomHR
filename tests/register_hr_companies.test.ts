@@ -74,6 +74,8 @@ beforeEach(() => {
     { id: TWIN_A, name: 'Twin Traders', slug: 'twin-a', status: 'active', platform_tenant_id: null, kra_pin: null },
     { id: TWIN_B, name: 'twin traders', slug: 'twin-b', status: 'pending', platform_tenant_id: null, kra_pin: null },
     { id: REJECTED, name: 'Spam Co', slug: 'spam', status: 'rejected', platform_tenant_id: null, kra_pin: null },
+    { id: '00000000-0000-0000-0000-000000000001', name: 'Figbloom HR', slug: 'default', plan: 'internal', status: 'active', platform_tenant_id: null, kra_pin: null },
+    { id: id(8), name: 'Figbloom Demo', slug: 'demo-internal', plan: 'internal', status: 'active', platform_tenant_id: null, kra_pin: null },
   ];
   calls = [];
   linkAnswer = () => ({});
@@ -149,6 +151,13 @@ describe('register-hr-companies-on-platform', () => {
     const t = await script.run({ apply: true, links: [], store, platform: failing, members, memberStore, log: (l: string) => lines.push(l) } as never);
     expect(t).toMatchObject({ registered: 0, failed: 1 });
     expect(companies.find((c) => c.id === CLEAN)!.platform_tenant_id).toBeNull();
+  });
+  it("never lists or registers HR's internal companies (plan internal, the default company)", async () => {
+    await run({ apply: true });
+    const out = lines.join(' | ');
+    expect(out).not.toContain('00000000-0000-0000-0000-000000000001');
+    expect(out).not.toContain('Figbloom Demo');
+    expect(calls.some((c) => c.path.includes('000000000001') || c.path.includes(id(8)))).toBe(false);
   });
   it('prints IDs, names and counts only: no KRA PINs, subs or emails', async () => {
     await run({ apply: true });

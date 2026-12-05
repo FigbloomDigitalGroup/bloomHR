@@ -5,14 +5,17 @@
 --   platform_setup_hr(p_platform_tenant, p_name, p_slug, p_admins, p_source, p_profile, p_branches)
 --       platform_enable_hr() as before (finds or creates the company, invites the admins), then fills the company in
 --       from the profile, in the same transaction. Answers platform_enable_hr()'s columns and `profile`, a summary of
---       what was filled in and what was left (no values in it). Server only (service_role). Safe to run again.
+--       what was filled in and what was left (no values in it), the branches added, and whether HR's own "Head office"
+--       was renamed to the platform's head office (not counted as added). Server only (service_role). Safe to run
+--       again.
 --
 --   Where a company comes from: a product whose people HR maps (platform_sources(): schools, fleet, property) as
 --   before. p_source 'portal' (a customer asked for HR on erp.figbloom.org) or 'signup' (self sign-up) is no such
 --   product, and neither is 'console' or 'payment' (the server sends 'console' when the event names no source: Schools
 --   only when the event says Schools): the company is made as for an unknown source, then remembers that source and
 --   gets the plain "Company admin" leave chain (Leave Approver, then HR's ADMIN role) instead of the Schools one. A later
---   staff event from a product still corrects it (platform_upsert_staff()).
+--   staff event from a product still corrects it (platform_upsert_staff()). A company that already exists with no
+--   source (one HR made itself and registered on the platform) takes that source too, never 'schools'.
 --
 --   What the profile fills in. Never anything a company already has: an existing value always wins.
 --     company_profile   registration_no, official_email, official_phone, address_line1, address_line2, city,
@@ -63,6 +66,7 @@ declare
   v_filled text[] := '{}';
   v_left text[] := '{}';
   v_added int := 0;
+  v_renamed int := 0;
   v_country text;
   v_value text;
   v_pin text;
@@ -73,6 +77,16 @@ declare
   v_head uuid;
   k text;
 begin
+  -- platform_enable_hr() knows only the products whose people HR maps, and gives a company it finds with no source
+  -- 'schools'. So for a standalone source, a company that already exists with no source (one HR made itself and
+  -- registered on the platform, for example) takes this source first, under platform_enable_hr()'s own lock: it is
+  -- never made a Schools company. Its leave chain and everything else it has stay as they are.
+  perform pg_advisory_xact_lock(hashtextextended('platform_enable_hr:' || p_platform_tenant::text, 0));
+  if v_standalone then
+    update public.tenants x set platform_source = p_source
+    where x.platform_tenant_id = p_platform_tenant and x.platform_source is null;
+  end if;
+
   select * into r from public.platform_enable_hr(p_platform_tenant, p_name, p_slug, p_admins,
                                                  case when v_standalone then 'schools' else p_source end) x;
 
@@ -196,7 +210,7 @@ begin
                                             where x.tenant_id = r.tenant_id and x.id <> v_head and lower(btrim(x.name)) = lower(v_branch_name)) then
         update public.branches x set name = v_branch_name, city = nullif(btrim(b ->> 'city'), ''), address = v_address
         where x.id = v_head;
-        v_added := v_added + 1;
+        v_renamed := v_renamed + 1;
         continue;
       end if;
     end if;
@@ -212,7 +226,8 @@ begin
   end loop;
 
   return query select r.tenant_id, r.slug, r.name, r.created, r.invited,
-    jsonb_build_object('filled', to_jsonb(v_filled), 'left', to_jsonb(v_left), 'branches_added', v_added);
+    jsonb_build_object('filled', to_jsonb(v_filled), 'left', to_jsonb(v_left), 'branches_added', v_added,
+                       'head_office_renamed', v_renamed > 0);
 end $$;
 revoke all on function public.platform_setup_hr(uuid, text, text, jsonb, text, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.platform_setup_hr(uuid, text, text, jsonb, text, jsonb, jsonb) to service_role;

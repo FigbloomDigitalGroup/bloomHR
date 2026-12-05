@@ -74,9 +74,9 @@ export async function run({ apply, tenant, store, platform, members, log = conso
     if (removals.length) {
       const k = await members.sendRemovals({ tenantId: company.id, store, platform });
       totals.sent += k.sent;
-      totals.skipped += k.skipped + k.dropped;
+      totals.skipped += k.skipped + k.dropped + k.waiting;
       totals.failed += k.failed;
-      log(`  removals: sent ${k.sent}, skipped ${k.skipped}, dropped ${k.dropped} (back in the company or company gone), failed ${k.failed}`);
+      log(`  removals: sent ${k.sent}, skipped ${k.skipped}, dropped ${k.dropped} (back in the company or company gone), kept until the platform links the company ${k.waiting}, failed ${k.failed}`);
     }
   }
   log(apply
