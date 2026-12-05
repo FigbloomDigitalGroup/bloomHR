@@ -19,9 +19,13 @@ const api = vi.hoisted(() => ({
   detail: null as AccountingOrganisation | null,
   hrEnabled: [] as string[],
   hrError: null as Error | null,
+  adminsInvited: 1,
+  hrReads: [] as string[],
+  hrAnswers: [] as (import('../../lib/platformAccounting').AccountingHr | Error)[],
+  detailWait: null as Promise<void> | null,
 }));
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ default: toast }));
 vi.mock('../../lib/platformRoles', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/platformRoles')>()),
@@ -34,7 +38,17 @@ vi.mock('../../lib/platformAccounting', async (importOriginal) => ({
     const error = api.listErrors.shift();
     return error ? Promise.reject(error) : Promise.resolve({ organizations: api.organisations, truncated: false, platform: api.platform });
   },
-  getAccountingOrganisation: (id: string) => (api.detail && api.detail.id === id ? Promise.resolve(api.detail) : Promise.reject(new Error('no'))),
+  getAccountingOrganisation: async (id: string) => {
+    if (api.detailWait) await api.detailWait;
+    if (api.detail && api.detail.id === id) return api.detail;
+    throw new Error('no');
+  },
+  getAccountingHr: (tenant: string) => {
+    api.hrReads.push(tenant);
+    const next = api.hrAnswers.shift();
+    if (!next) return Promise.resolve({ state: 'enabling', module_status: 'active', hr_tenant_id: null });
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+  },
   setAccountingOrganisationStatus: (id: string, action: string, reason: string) => {
     api.decisions.push([id, action, reason]);
     if (api.decisionError) return Promise.reject(api.decisionError);
@@ -44,7 +58,7 @@ vi.mock('../../lib/platformAccounting', async (importOriginal) => ({
   enableAccountingHr: (tenant: string) => {
     api.hrEnabled.push(tenant);
     if (api.hrError) return Promise.reject(api.hrError);
-    return Promise.resolve({ state: 'enabling', module_status: 'active', hr_tenant_id: null });
+    return Promise.resolve({ hr: { state: 'enabling', module_status: 'active', hr_tenant_id: null }, admins_invited: api.adminsInvited });
   },
   createAccountingOrganisation: (input: NewAccountingOrganisation) => {
     api.created.push(input);
@@ -91,6 +105,11 @@ beforeEach(() => {
   api.detail = null;
   api.hrEnabled = [];
   api.hrError = null;
+  api.adminsInvited = 1;
+  api.hrReads = [];
+  api.hrAnswers = [];
+  api.detailWait = null;
+  toast.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
 });
@@ -387,5 +406,78 @@ describe('HR & Payroll per Accounting organisation (as for Fleet companies)', ()
     const details = await screen.findByRole('dialog');
     expect(within(details).getByText('HR & Payroll')).toBeTruthy();
     expect(within(details).getByText('On')).toBeTruthy();
+  });
+
+  const enableFigbloom = async () => {
+    const buttons = await screen.findAllByRole('button', { name: 'Enable HR & Payroll for Figbloom Digital Group' });
+    fireEvent.click(buttons[buttons.length - 1]);
+    const dialogs = await screen.findAllByRole('dialog');
+    fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'Enable' }));
+    await waitFor(() => expect(api.hrEnabled).toEqual(['t-1']));
+  };
+
+  it('no admin sent (Accounting gave none, or was down): a warning to use Invite admin, not the usual message', async () => {
+    withHr();
+    api.adminsInvited = 0;
+    renderPage();
+    await enableFigbloom();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('no admin was invited'), expect.anything()));
+    expect(toast.mock.calls[0][0]).toMatch(/Use Invite admin/);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(within(await rowOf('Figbloom Digital Group')).getByText('Enabling')).toBeTruthy();
+  });
+
+  it('no Enable for an organisation that is not active (suspended), though its state shows', async () => {
+    api.organisations = [
+      organisation('o1', 'Paused Ltd', 'suspended', { platform_tenant_id: 't-1', hr: off }),
+      organisation('o2', 'Kiruti Farms LTD', 'suspended', { platform_tenant_id: 't-2', hr: { state: 'on', module_status: 'active', hr_tenant_id: 'hr-2' } }),
+    ];
+    renderPage();
+    expect(within(await rowOf('Paused Ltd')).getByText('Off')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Enable HR/ })).toBeNull();
+    // once On, Invite admin still works
+    expect(screen.getByRole('button', { name: 'Invite an HR admin for Kiruti Farms LTD' })).toBeTruthy();
+  });
+
+  it("a details answer asked for before Enable can't bring Off (and Enable) back", async () => {
+    withHr();
+    let release!: () => void;
+    api.detailWait = new Promise<void>((r) => (release = r));
+    api.detail = organisation('o1', 'Figbloom Digital Group', 'active', { platform_tenant_id: 't-1', hr: off });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Figbloom Digital Group' }));
+    await enableFigbloom();
+    const details = screen.getAllByRole('dialog')[0];
+    await waitFor(() => expect(within(details).getByText('Enabling')).toBeTruthy());
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(details).getByText('Enabling')).toBeTruthy();
+    expect(within(details).queryByRole('button', { name: /Enable HR/ })).toBeNull();
+    expect(api.hrEnabled).toEqual(['t-1']);
+  });
+
+  it('while Enabling, asks about that organisation only, keeps asking after a failure, and updates the open details', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      withHr();
+      renderPage();
+      await enableFigbloom();
+      fireEvent.click(await screen.findByRole('button', { name: 'Figbloom Digital Group' }));
+      api.hrAnswers = [new Error('platform down'), { state: 'on', module_status: 'active', hr_tenant_id: 'hr-1' }];
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waitFor(() => expect(api.hrReads).toEqual(['t-1']));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waitFor(() => expect(api.hrReads).toEqual(['t-1', 't-1']));
+      const details = screen.getAllByRole('dialog')[0];
+      await waitFor(() => expect(within(details).getByText('On')).toBeTruthy());
+      expect(within(await rowOf('Figbloom Digital Group')).getByText('On')).toBeTruthy();
+      // the whole list was read once, at the start
+      expect(api.listCalls).toBe(1);
+      // nothing Enabling any more: no more asking
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(api.hrReads).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
