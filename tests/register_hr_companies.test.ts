@@ -88,6 +88,8 @@ describe('register-hr-companies-on-platform', () => {
     expect(script.parseArgs(['--apply', '--link', `${SAME_PIN}=${PT_OTHER}`])).toMatchObject({ apply: true, links: [{ hr: SAME_PIN, platform: PT_OTHER }], error: null });
     expect(script.parseArgs(['--link', 'x=y']).error).toMatch(/two UUIDs/);
     expect(script.parseArgs(['--force']).error).toMatch(/unknown option/);
+    expect(script.parseArgs(['--only', CLEAN, '--only', TWIN_A]).only).toEqual([CLEAN, TWIN_A]);
+    expect(script.parseArgs(['--only', 'nope']).error).toMatch(/UUID/);
   });
   it('a dry run lists every company with no platform tenant, sends nothing that writes', async () => {
     const t = await run();
@@ -117,6 +119,17 @@ describe('register-hr-companies-on-platform', () => {
     expect(companies.find((c) => c.id === CLEAN)!.platform_tenant_id).toBe(PT_NEW);
     expect(companies.filter((c) => c.id !== CLEAN && c.id !== LINKED).every((c) => !c.platform_tenant_id)).toBe(true);
     expect(t).toMatchObject({ registered: 1, failed: 0 });
+  });
+  it('--only registers just the clean companies named; the others are left untouched', async () => {
+    const t = await run({ apply: true, only: [TWIN_A] });
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    expect(companies.find((c) => c.id === CLEAN)!.platform_tenant_id).toBeNull();
+    expect(t).toMatchObject({ registered: 0, left: 1, failed: 0 });
+    expect(lines.join(' | ')).toContain('not in --only, left');
+    lines.length = 0; calls = [];
+    const t2 = await run({ apply: true, only: [CLEAN] });
+    expect(calls.filter((c) => c.path === `/products/hr/organizations/${CLEAN}`)).toHaveLength(1);
+    expect(t2).toMatchObject({ registered: 1, left: 0 });
   });
   it('safe to run again: a registered company is not in the list any more', async () => {
     await run({ apply: true });
