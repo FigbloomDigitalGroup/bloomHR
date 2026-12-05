@@ -2,6 +2,13 @@
   "functions": {
     "api/index.js": { "maxDuration": 60 }
   },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "cookie", "key": "figbloom_bar", "value": "on" }],
+      "headers": [{ "key": "Supports-Loading-Mode", "value": "credentialed-prerender" }]
+    }
+  ],
   "rewrites": [
     { "source": "/api/(attendance.*)", "destination": "/api" },
     { "source": "/api/(careers.*)", "destination": "/api" },

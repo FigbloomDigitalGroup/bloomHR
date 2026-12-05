@@ -22,6 +22,23 @@ const state = vi.hoisted(() => ({
   sends: [] as Record<string, unknown>[],
   employees: [] as Record<string, unknown>[],
   exits: [] as Record<string, unknown>[],
+  // what was told to the Figbloom platform (platform_members.js, mocked below)
+  reports: [] as Record<string, unknown>[],
+  reportFails: false,
+  removals: [] as Record<string, unknown>[],
+}));
+
+vi.mock('../platform_members.js', () => ({
+  reportMember: async (args: Record<string, unknown>) => {
+    state.reports.push(args);
+    if (state.reportFails) throw new Error('the platform is down');
+    return 'sent';
+  },
+  reportRemoval: async (args: Record<string, unknown>) => {
+    state.removals.push(args);
+    if (state.reportFails) throw new Error('the platform is down');
+    return { sent: 1, skipped: 0, failed: 0, dropped: 0 };
+  },
 }));
 
 vi.mock('resend', () => ({
@@ -472,5 +489,66 @@ describe('"Set your password" email (figbloom_accounts.js)', () => {
       throw new Error('resend down');
     };
     expect(await sendSetPasswordEmail({ db: db as never, email: 'a@b.co', company: null, site, send: failing })).toBe('not_sent');
+  });
+});
+
+describe('telling the Figbloom platform who is in the company (PLATFORM_MEMBERS_ENABLED)', () => {
+  beforeEach(() => {
+    state.reports = [];
+    state.reportFails = false;
+    state.removals = [];
+    delete process.env.PLATFORM_MEMBERS_ENABLED;
+  });
+  afterAll(() => {
+    delete process.env.PLATFORM_MEMBERS_ENABLED;
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('off (the default): nothing is reported and nothing is looked up', async () => {
+    expect((await call('POST', '/users', 'admin-a', { email: 'off@a.co', password: 'secret1', role: 'STAFF' })).status).toBe(201);
+    expect((await call('PATCH', '/users/staff-a', 'admin-a', { role: 'MANAGER' })).status).toBe(200);
+    expect((await call('DELETE', '/users/staff-a', 'admin-a')).status).toBe(200);
+    await settle();
+    expect(state.reports).toEqual([]);
+    expect(state.removals).toEqual([]);
+  });
+  it('adding someone reports them after the add succeeded', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    expect((await call('POST', '/users', 'admin-a', { email: 'New@A.co', password: 'secret1', role: 'STAFF' })).status).toBe(201);
+    await vi.waitFor(() => expect(state.reports).toEqual([{ tenantId: TENANT_A, userId: 'new-new@a.co' }]));
+  });
+  it('a failed add reports nothing', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    expect((await call('POST', '/users', 'admin-a', { email: 'bad', password: 'secret1', role: 'STAFF' })).status).toBe(400);
+    await settle();
+    expect(state.reports).toEqual([]);
+  });
+  it('a role or status change reports the person', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    expect((await call('PATCH', '/users/staff-a', 'admin-a', { role: 'ADMIN' })).status).toBe(200);
+    await vi.waitFor(() => expect(state.reports).toEqual([{ tenantId: TENANT_A, userId: 'staff-a' }]));
+  });
+  it('removing someone sends the removal the database kept, after the delete (no lookup before it)', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    expect((await call('DELETE', '/users/staff-a', 'admin-a')).status).toBe(200);
+    await vi.waitFor(() => expect(state.removals).toEqual([{ tenantId: TENANT_A, userId: 'staff-a' }]));
+    expect(state.reports).toEqual([]);
+  });
+  it('a failed removal report never fails the delete', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    state.reportFails = true;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await call('DELETE', '/users/staff-a', 'admin-a')).status).toBe(200);
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    expect(String(error.mock.calls.at(-1))).toContain('kept for the backfill');
+    error.mockRestore();
+  });
+  it('a platform failure never fails the HR action', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    state.reportFails = true;
+    const res = await call('POST', '/users', 'admin-a', { email: 'still@a.co', password: 'secret1', role: 'STAFF' });
+    expect(res.status).toBe(201);
+    await vi.waitFor(() => expect(state.reports).toHaveLength(1));
+    expect(state.memberships.some((m) => m.user_id === 'new-still@a.co')).toBe(true);
   });
 });

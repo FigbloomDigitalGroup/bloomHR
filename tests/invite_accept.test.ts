@@ -22,6 +22,15 @@ const state = vi.hoisted(() => ({
   deleted: [] as string[],
   failMembership: false,
   lostRace: false,
+  reports: [] as Row[],
+}));
+
+// what is told to the Figbloom platform (platform_members.js)
+vi.mock('../platform_members.js', () => ({
+  reportMember: async (args: Row) => {
+    state.reports.push(args);
+    throw new Error('the platform is down');
+  },
 }));
 
 vi.mock('@supabase/supabase-js', () => {
@@ -251,5 +260,32 @@ describe('POST /api/invites/accept with Figbloom sign-in', () => {
     expect((await res.json()).code).toBe('invalid_password');
     expect(state.authUsers).toEqual([]);
     expect(state.invitations[0].status).toBe('pending');
+  });
+});
+
+describe('telling the Figbloom platform (PLATFORM_MEMBERS_ENABLED)', () => {
+  beforeEach(() => {
+    state.reports = [];
+  });
+  afterAll(() => {
+    delete process.env.PLATFORM_MEMBERS_ENABLED;
+  });
+  it('off (the default): nothing is reported', async () => {
+    delete process.env.PLATFORM_MEMBERS_ENABLED;
+    expect((await accept({ token: TOKEN, password: 'a-good-password', fullName: 'Jane Doe' })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(state.reports).toEqual([]);
+  });
+  it('on: the new login in the inviting company, after it joined; a platform failure never fails the acceptance', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    expect((await accept({ token: TOKEN, password: 'a-good-password', fullName: 'Jane Doe' })).status).toBe(200);
+    await vi.waitFor(() => expect(state.reports).toEqual([{ tenantId: TENANT, userId: 'user-1' }]));
+  });
+  it('a failed join reports nothing', async () => {
+    process.env.PLATFORM_MEMBERS_ENABLED = 'on';
+    state.failMembership = true;
+    expect((await accept({ token: TOKEN, password: 'a-good-password' })).status).toBe(500);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(state.reports).toEqual([]);
   });
 });

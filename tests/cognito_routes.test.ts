@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.SUPABASE_URL = 'http://127.0.0.1:9';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service-key';
@@ -362,5 +362,57 @@ describe('sign-up, email-confirmed and set-password', () => {
     expect(r.status).toBe(409);
     expect(r.body.code).toBe('use_figbloom_reset');
     expect((await post('/set-password', { password: 'Kenya-2024!' })).status).toBe(401);
+  });
+});
+
+describe('after a Figbloom sign-in: the platform learns which companies the person is in (PLATFORM_MEMBERS_ENABLED)', () => {
+  const reports: Row[] = [];
+  let fails = false;
+  let other: Server;
+  let url = '';
+  const memberEnv: Record<string, string> = { ...ENV };
+  beforeAll(async () => {
+    const app = express();
+    const reportPerson = async (args: Row) => {
+      reports.push(args);
+      if (fails) throw new Error('the platform is down');
+    };
+    app.use('/api/auth/cognito', mod.createCognitoRouter({ store, cognitoClient: fakeCognito, env: memberEnv, reportPerson: reportPerson as never }));
+    other = createServer(app);
+    await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));
+    url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/api/auth/cognito/exchange`;
+  });
+  afterAll(() => new Promise<void>((r) => other.close(() => r())));
+  beforeEach(() => {
+    reports.length = 0;
+    fails = false;
+    delete memberEnv.PLATFORM_MEMBERS_ENABLED;
+  });
+  const post = async (body: Row) => (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status;
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it('off (the default): nothing is reported', async () => {
+    expect(await post(good())).toBe(200);
+    await settle();
+    expect(reports).toEqual([]);
+  });
+  it('on: the login and the sub from the verified ID token, customers pool only', async () => {
+    memberEnv.PLATFORM_MEMBERS_ENABLED = 'on';
+    expect(await post(good())).toBe(200);
+    await vi.waitFor(() => expect(reports).toEqual([{ userId: AMINA, sub: 'sub-amina' }]));
+    reports.length = 0;
+    expect(await post(good('staff'))).toBe(200);
+    await settle();
+    expect(reports).toEqual([]);
+  });
+  it('a refused sign-in reports nothing; a reporting failure never fails the sign-in', async () => {
+    memberEnv.PLATFORM_MEMBERS_ENABLED = 'on';
+    answer = { outcome: 'no_account', user_id: null, newly_linked: false };
+    expect(await post(good())).not.toBe(200);
+    await settle();
+    expect(reports).toEqual([]);
+    answer = { outcome: 'linked', user_id: AMINA, newly_linked: false };
+    fails = true;
+    expect(await post(good())).toBe(200);
   });
 });

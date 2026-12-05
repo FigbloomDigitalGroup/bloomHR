@@ -27,6 +27,7 @@ import { createOutboxRouter, createPlatformEventsRouter } from "./platform_event
 import { createPlatformHandoffRouter } from "./platform_handoff_routes.js";
 import { createMyHrRouter } from "./my_hr_routes.js";
 import { createCognitoRouter } from "./cognito_routes.js";
+import { createFigbloomBarRouter } from "./figbloom_bar_routes.js";
 
 /**
  * @param {{ mpesaRouter?: import("express").Router, routes?: { path: string, router: import("express").Router }[] }} options
@@ -66,6 +67,8 @@ export function buildApp({ mpesaRouter, routes = [] } = {}) {
   app.use("/api/invites", inviteRouter);
   // "Sign in with Figbloom" (ERP/HR_COGNITO_CONTRACT.md): the app hands over Cognito's code for a sign-in token
   app.use("/api/auth/cognito", createCognitoRouter());
+  // the Figbloom bar's details for the signed-in person (ERP/PORTAL_CONTRACT.md 5.4); 404 unless FIGBLOOM_BAR is on
+  app.use("/api/figbloom-bar", createFigbloomBarRouter());
   // two-step sign-in codes, made and checked here (FIG-834)
   app.use("/api/mfa", mfaRouter);
   app.use("/api/ai", aiRouter);

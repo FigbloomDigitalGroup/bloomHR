@@ -4,6 +4,7 @@
 import express from "express";
 import dotenv from "dotenv";
 import { createClient } from "@supabase/supabase-js";
+import { switchOn } from "./switches.js";
 
 dotenv.config({ path: process.env.ENV_FILE || ".env" });
 
@@ -53,6 +54,16 @@ class HttpError extends Error {
 
 // Supabase Auth ban durations for each account status.
 const banDuration = (status) => (status === "ACTIVE" ? "none" : status === "SUSPENDED" ? "876000h" : "permanent");
+
+// Tells the Figbloom platform who is in the company (platform_members.js, ERP/PORTAL_CONTRACT.md 4.2), when
+// PLATFORM_MEMBERS_ENABLED is on. Never waited for, and it never fails the action: a failure is logged there.
+const reportingMembers = () => switchOn(process.env.PLATFORM_MEMBERS_ENABLED);
+function reportToPlatform(args) {
+  if (!reportingMembers()) return;
+  import("./platform_members.js")
+    .then((m) => m.reportMember(args))
+    .catch((err) => console.error("[platform/members]", err?.message || err));
+}
 
 // Verifies the bearer token and loads the caller's role and tenant from user_profiles.
 // user_metadata is user-editable, so it is never trusted for authorization. Every query below
@@ -432,6 +443,7 @@ router.post(
         throw accountErr;
       }
     }
+    reportToPlatform({ tenantId: caller.tenantId, userId: data.user.id });
     res.status(201).json({
       ...(figbloomAccount ? { figbloom: figbloomAccount } : {}),
       user: toUserView(data.user, { role, account_status, company_role_id: requested.companyRoleId, role_name: requested.custom?.name }),
@@ -513,6 +525,7 @@ router.patch(
     const { data, error } = await admin.auth.admin.updateUserById(id, update);
     if (error) throw new HttpError(error.status === 422 ? 409 : 400, error.message);
     await syncProfile(id, nextRole, nextStatus, caller.tenantId, requested ? requested.companyRoleId : undefined);
+    reportToPlatform({ tenantId: caller.tenantId, userId: id });
     res.json({
       user: toUserView(data.user, {
         role: nextRole,
@@ -539,6 +552,13 @@ router.delete(
       const { error } = await admin.auth.admin.deleteUser(req.params.id);
       if (error) throw new HttpError(error.status === 404 ? 404 : 400, error.message);
       await admin.from("user_profiles").delete().eq("user_id", req.params.id);
+    }
+    // the database kept the removal with their Figbloom account (platform_member_removals): send it now; a failure stays
+    // there for the backfill
+    if (reportingMembers()) {
+      import("./platform_members.js")
+        .then((m) => m.reportRemoval({ tenantId: caller.tenantId, userId: req.params.id }))
+        .catch((err) => console.error("[platform/members]", `removal of login ${req.params.id} from company ${caller.tenantId} kept for the backfill:`, err?.message || err));
     }
     res.json({ ok: true });
   })

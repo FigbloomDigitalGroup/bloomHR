@@ -602,3 +602,25 @@ html[data-a11y-reduce-motion] .lp-step[data-lit='off'] .lp-step-body, html[data-
 html[data-a11y-reduce-motion] .lp-step[data-lit='off'] .lp-wipe { clip-path: none !important; }
 html[data-a11y-reduce-motion] .lp-step[data-lit='off'] .lp-tick { transform: none !important; background-color: rgb(var(--brand)) !important; color: #fff !important; box-shadow: none !important; }
 html[data-a11y-reduce-motion] .lp-reach-down[data-next='off'] { transform: none !important; }
+
+/* The Figbloom bar (src/components/Layout/FigbloomBar.tsx, ERP/PORTAL_CONTRACT.md 5.3): 48 pixels across the top, kept
+   from the first paint, above HR's sidebar and header. Only while the bar is on (the class is set by the component), so
+   with VITE_FIGBLOOM_BAR off nothing here applies.
+   The bar is inside #root, which larger text zooms (src/lib/a11y.ts), so the space kept for it is #root's own padding:
+   zoomed the same way, it always matches the bar. The full-screen heights (h-screen, min-h-screen, the sidebar's
+   --screen-dvh) lose the bar's height, so a page that fits the screen still fits without scrolling. */
+html.figbloom-bar-on {
+  --figbloom-bar-height: 48px;
+  --screen-h: calc(100vh / var(--ui-zoom) - var(--figbloom-bar-height));
+  --screen-dvh: var(--screen-h);
+}
+@supports (height: 100dvh) {
+  html.figbloom-bar-on { --screen-dvh: calc(100dvh / var(--ui-zoom) - var(--figbloom-bar-height)); }
+}
+html.figbloom-bar-on #root { padding-top: var(--figbloom-bar-height); }
+html.figbloom-bar-on #app-sidebar { top: var(--figbloom-bar-height); }
+/* z-index 40: the layer of HR's backdrops (fixed inset-0 z-40, later in the page, so they still cover it) and below its
+   modals and drawers (z-50), its menus (z-[60], z-[100]) and toasts: a dialog's header and close button are never under
+   the bar, and the bar can't be clicked while a dialog or the phone menu is open. The sidebar (z-50) starts below the
+   bar, so the two never overlap. */
+figbloom-bar.hr-figbloom-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 40; display: block; height: var(--figbloom-bar-height, 48px); }

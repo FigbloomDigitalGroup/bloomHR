@@ -21,6 +21,7 @@ import express from "express";
 import crypto from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { admin } from "./admin_routes.js";
+import { switchOn } from "./switches.js";
 import { supabaseHandoffStore } from "./platform_handoff_routes.js";
 
 const TAG = "[cognito]";
@@ -183,6 +184,9 @@ export function createCognitoRouter({
   env = process.env,
   accounts = figbloomAccounts,
   db = admin,
+  // after a Figbloom sign-in to the web app: the platform learns which of HR's linked companies the person is in
+  // (platform_members.js; a no-op unless PLATFORM_MEMBERS_ENABLED is on). Never waited for.
+  reportPerson = (args) => import("./platform_members.js").then((m) => m.reportPerson({ ...args, env })),
 } = {}) {
   const router = express.Router();
   const limiter = failureLimiter();
@@ -230,6 +234,11 @@ export function createCognitoRouter({
         return refuse(403, "blocked", "This account can't sign in. Ask your HR administrator.");
       }
       console.log(TAG, input.pool, found.newly_linked ? "linked and signed in" : "signed in", found.user_id);
+      if (input.pool === "customers" && switchOn(env.PLATFORM_MEMBERS_ENABLED)) {
+        Promise.resolve()
+          .then(() => reportPerson({ userId: found.user_id, sub: claims.sub }))
+          .catch((err) => console.error("[platform/members]", err?.message || err));
+      }
       return res.json({ tokenHash: token.tokenHash, firstSignIn: !!found.newly_linked });
     } catch (err) {
       if (err instanceof CognitoError) return refuse(err.status, err.code, err.message);
