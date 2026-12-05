@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   created: [] as NewAccountingOrganisation[],
   createError: null as Error | null,
   detail: null as AccountingOrganisation | null,
+  hrEnabled: [] as string[],
+  hrError: null as Error | null,
 }));
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -38,6 +40,11 @@ vi.mock('../../lib/platformAccounting', async (importOriginal) => ({
     if (api.decisionError) return Promise.reject(api.decisionError);
     const to = action === 'suspend' ? 'suspended' : 'active';
     return Promise.resolve({ organization_id: id, status: to, status_reason: reason.trim() || null });
+  },
+  enableAccountingHr: (tenant: string) => {
+    api.hrEnabled.push(tenant);
+    if (api.hrError) return Promise.reject(api.hrError);
+    return Promise.resolve({ state: 'enabling', module_status: 'active', hr_tenant_id: null });
   },
   createAccountingOrganisation: (input: NewAccountingOrganisation) => {
     api.created.push(input);
@@ -82,6 +89,8 @@ beforeEach(() => {
   api.created = [];
   api.createError = null;
   api.detail = null;
+  api.hrEnabled = [];
+  api.hrError = null;
   toast.success.mockReset();
   toast.error.mockReset();
 });
@@ -123,7 +132,7 @@ describe('the Accounting organisations page', () => {
     renderPage();
     await rowOf('Figbloom');
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);
-    expect(headers).toEqual(['Organisation', 'Slug', 'Status', 'Admin', 'Members', 'Last activity', 'Created', '']);
+    expect(headers).toEqual(['Organisation', 'Slug', 'Status', 'Admin', 'Members', 'HR & Payroll', 'Last activity', 'Created', '']);
   });
 
   it('shows the totals', async () => {
@@ -305,5 +314,78 @@ describe('New organisation', () => {
     fill(dialog, { 'Organisation name': 'Acme', "Admin's name": 'W', "Admin's email": 'w@acme.co.ke' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create organisation' }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe("Figbloom Accounting didn't answer. Try again.");
+  });
+});
+
+describe('HR & Payroll per Accounting organisation (as for Fleet companies)', () => {
+  const off = { state: 'off' as const, module_status: null, hr_tenant_id: null };
+  const withHr = () => {
+    api.organisations = [
+      organisation('o1', 'Figbloom Digital Group', 'active', { platform_tenant_id: 't-1', hr: off }),
+      organisation('o2', 'Kiruti Farms LTD', 'active', { platform_tenant_id: 't-2', hr: { state: 'on', module_status: 'active', hr_tenant_id: 'hr-2' } }),
+      organisation('o3', 'Fresh Start', null, { platform_tenant_id: null, hr: null }),
+    ];
+  };
+
+  it('shows Off / On, and nothing for an organisation without a platform account', async () => {
+    withHr();
+    renderPage();
+    expect(within(await rowOf('Figbloom Digital Group')).getByText('Off')).toBeTruthy();
+    expect(within(await rowOf('Kiruti Farms LTD')).getByText('On')).toBeTruthy();
+    const fresh = await rowOf('Fresh Start');
+    expect(within(fresh).getByText('—', { selector: 'span[title]' })).toBeTruthy();
+    expect(within(fresh).queryByRole('button', { name: /Enable HR/ })).toBeNull();
+  });
+
+  it('an owner enables it after confirming: the platform is asked, the organisation shows Enabling', async () => {
+    withHr();
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable HR & Payroll for Figbloom Digital Group' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Switch HR & Payroll on for Figbloom Digital Group?')).toBeTruthy();
+    expect(within(dialog).getByText(/emails the organisation's admin an invitation/)).toBeTruthy();
+    expect(api.hrEnabled).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enable' }));
+    await waitFor(() => expect(api.hrEnabled).toEqual(['t-1']));
+    expect(within(await rowOf('Figbloom Digital Group')).getByText('Enabling')).toBeTruthy();
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("invites the organisation's admin"));
+  });
+
+  it("shows the refusal and keeps it Off", async () => {
+    withHr();
+    api.hrError = new ApiError('Only an owner or admin can switch HR & Payroll on for an organisation.', 403, 'forbidden');
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable HR & Payroll for Figbloom Digital Group' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Enable' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only an owner or admin can switch HR & Payroll on for an organisation.'));
+    expect(within(await rowOf('Figbloom Digital Group')).getByText('Off')).toBeTruthy();
+  });
+
+  it('support and viewers see the state but no Enable', async () => {
+    for (const role of ['support', 'viewer'] as const) {
+      withHr();
+      api.role = role;
+      renderPage();
+      expect(within(await rowOf('Figbloom Digital Group')).getByText('Off')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Enable HR/ })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('without the platform: no Enable', async () => {
+    withHr();
+    api.platform = { ok: false, code: 'platform_not_connected', message: 'Not connected' };
+    renderPage();
+    await rowOf('Figbloom Digital Group');
+    expect(screen.queryByRole('button', { name: /Enable HR/ })).toBeNull();
+  });
+
+  it('the details show it too', async () => {
+    withHr();
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Kiruti Farms LTD' }));
+    const details = await screen.findByRole('dialog');
+    expect(within(details).getByText('HR & Payroll')).toBeTruthy();
+    expect(within(details).getByText('On')).toBeTruthy();
   });
 });

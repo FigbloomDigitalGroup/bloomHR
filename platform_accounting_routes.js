@@ -27,11 +27,25 @@
 // month) and the names of the connected integrations: never an amount, a balance or a customer's data. toSummary() keeps
 // only the fields below, so nothing else Accounting might add (an amount by mistake included) ever reaches the browser.
 //
+// HR & Payroll per organisation (as for Fleet companies, platform_fleet_routes.js): each organisation's platform tenant
+// (the one Accounting registered with its own organisation ID as the local ID, else the organisation's only tenant)
+// carries its HR state, off / enabling / on (hrState()); unknown ones are asked about one by one (fillHrStates()).
+// Accounting's summary doesn't carry the tenant's ID, only the organisation's, so it is read from the platform's
+// organisation list; a summary that does carry one (platformTenantId) is used when the platform's list has none.
+// POST /hr/:tenantId/enable (approve_companies) switches the hr module on for that tenant on the platform with the
+// organisation's first administrator from Accounting's summary as the admin to invite (role accounting_admin: not
+// fleet_* nor property_*, so HR never reads it as another product's company; the platform names the source "console").
+// Figbloom HR then sets up the company (or finds the one already carrying that platform tenant), invites the admin and
+// links it back.
+//
 // Errors are { error: { code, message, field_errors? } }; field_errors ([{ path, message }], path one of name, slug,
 // adminName, adminEmail) come from Accounting's own validation of a new organisation, or from the checks here.
 import express from "express";
 import { PLATFORM_TIMEOUT_MS, PlatformError } from "./platform_client.js";
 import { MAX_REASON, callPlatform, callerWith } from "./platform_school_groups_routes.js";
+import { hrState } from "./platform_school_hr_routes.js";
+import { fillHrStates, tenantHr } from "./platform_fleet_routes.js";
+import { realEmail } from "./platform_events_routes.js";
 
 export { MAX_REASON } from "./platform_school_groups_routes.js";
 export const ACCOUNTING_TIMEOUT_MS = 8 * 1000;
@@ -51,6 +65,9 @@ export const MAX_SLUG = 63;
 export const MAX_EMAIL = 254;
 const MAX_INTEGRATIONS = 20;
 const MAX_INTEGRATION_NAME = 60;
+// the admin role HR is told about: anything but fleet_* / property_* is a standalone company to HR
+// (platform_events_routes.js enabledSource() and setupSource())
+export const ACCOUNTING_ADMIN_ROLE = "accounting_admin";
 
 /**
  * What the console may do to an Accounting organisation: the platform status it becomes, from which, and the
@@ -154,6 +171,7 @@ export async function callAccounting(method, path, body, timeoutMs = ACCOUNTING_
 }
 
 const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+const uuidOrNull = (v) => (typeof v === "string" && UUID_RE.test(v.trim()) ? v.trim() : null);
 const count = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
 /** The connected integrations' names (e.g. "eTIMS", "Paystack"), as plain short text; null when Accounting sent none. */
@@ -201,6 +219,8 @@ export function toSummary(c) {
     counts: toCounts(c?.counts),
     last_activity_at: str(c?.lastActivityAt ?? c?.last_activity_at),
     platform_organization_id: str(c?.platformOrganizationId ?? c?.platform_organization_id),
+    // the platform's company (tenant) for it, when Accounting sends it (it doesn't yet); a UUID only
+    summary_tenant_id: uuidOrNull(c?.platformTenantId ?? c?.platform_tenant_id),
   };
 }
 
@@ -235,8 +255,19 @@ export async function accountingOrganization(id, timeoutMs) {
   return s;
 }
 
+/** The organisation's platform tenant: the one Accounting linked with the organisation's ID, else the only one. */
+function accountingTenant(o, localId) {
+  const tenants = Array.isArray(o?.tenants) ? o.tenants.filter((t) => t && typeof t === "object" && typeof t.id === "string") : [];
+  const linked = tenants.find((t) => Array.isArray(t.links) && t.links.some((l) => l?.module === MODULE && localId != null && String(l.local_tenant_id) === localId));
+  return linked ?? (tenants.length === 1 ? tenants[0] : null);
+}
+
 function toPlatformOrganization(o) {
   const link = Array.isArray(o?.links) ? o.links.find((l) => l?.module === MODULE) ?? null : null;
+  const localId = link?.local_organization_id != null ? String(link.local_organization_id) : null;
+  const tenant = accountingTenant(o, localId);
+  const links = Array.isArray(tenant?.links) ? tenant.links.filter((l) => l && typeof l === "object") : [];
+  const modules = Array.isArray(tenant?.modules) ? tenant.modules.filter((m) => m && typeof m === "object") : undefined;
   return {
     id: String(o?.id ?? ""),
     name: String(o?.name ?? ""),
@@ -244,7 +275,9 @@ function toPlatformOrganization(o) {
     status_reason: o?.status_reason ?? null,
     owner_email: o?.owner_email ?? null,
     created_at: o?.created_at ?? null,
-    local_organization_id: link?.local_organization_id != null ? String(link.local_organization_id) : null,
+    local_organization_id: localId,
+    platform_tenant_id: tenant ? tenant.id : null,
+    hr: tenant ? hrState(modules, links) : null,
   };
 }
 
@@ -278,14 +311,25 @@ const EMPTY_SUMMARY = {
   platform_organization_id: null,
 };
 
+/** The summary as the browser sees it: the tenant ID Accounting may send is platform_tenant_id, set by withPlatform(). */
+function withoutSummaryTenant(s) {
+  const out = { ...s };
+  delete out.summary_tenant_id;
+  return out;
+}
+
 /** One summary with the platform's organisation for it (by the platform's ID Accounting gave, else the local ID). */
-function withPlatform(s, o) {
+function withPlatform(s, o, platformOk = true) {
+  // the platform's tenant for it; else the one Accounting named, its HR state to be asked (only with the platform)
+  const tenantId = o?.platform_tenant_id ?? (platformOk ? s.summary_tenant_id ?? null : null);
   return {
-    ...s,
+    ...withoutSummaryTenant(s),
     in_accounting: true,
     organization_id: o?.id ?? null,
     status: o?.status || null,
     status_reason: o?.status_reason ?? null,
+    platform_tenant_id: tenantId,
+    hr: o?.platform_tenant_id ? o.hr : tenantId ? hrState(undefined, []) : null,
   };
 }
 
@@ -294,14 +338,14 @@ function withPlatform(s, o) {
  * status (the console shows Accounting's own); an organisation on the platform that Accounting's list doesn't have
  * (in_accounting: false) still shows.
  */
-export function mergeOrganizations(summaries, organizations) {
+export function mergeOrganizations(summaries, organizations, platformOk = true) {
   const byId = new Map(organizations.map((o) => [o.id, o]));
   const byLocal = new Map(organizations.filter((o) => o.local_organization_id).map((o) => [o.local_organization_id, o]));
   const seen = new Set();
   const merged = summaries.map((s) => {
     const o = (s.platform_organization_id && byId.get(s.platform_organization_id)) || byLocal.get(s.id) || null;
     if (o) seen.add(o.id);
-    return withPlatform(s, o);
+    return withPlatform(s, o, platformOk);
   });
   for (const o of organizations) {
     if (seen.has(o.id)) continue;
@@ -315,6 +359,8 @@ export function mergeOrganizations(summaries, organizations) {
       organization_id: o.id,
       status: o.status || null,
       status_reason: o.status_reason,
+      platform_tenant_id: o.platform_tenant_id,
+      hr: o.hr,
     });
   }
   return merged;
@@ -361,6 +407,23 @@ export function newOrganizationInput(body) {
   return { name, ...(slug ? { slug } : {}), adminName, adminEmail: adminEmail.toLowerCase() };
 }
 
+/**
+ * The organisation's administrator for HR to invite, from Accounting's summary (its first administrator): [{ email,
+ * name, role: accounting_admin }] when it has a real address, else nobody (HR's admins can then be invited from the
+ * console's Invite admin, or from HR). Never throws.
+ */
+export async function accountingAdmins(organizationId, timeoutMs) {
+  if (!organizationId || !ACCOUNTING_ID_RE.test(organizationId)) return [];
+  try {
+    const s = await accountingOrganization(organizationId, timeoutMs);
+    const email = realEmail(s.admin_email);
+    return email ? [{ email, name: (s.admin_name ?? email).slice(0, 200), role: ACCOUNTING_ADMIN_ROLE }] : [];
+  } catch (err) {
+    console.warn(TAG, "the organisation's admin couldn't be read from Accounting:", err?.code || err?.message || err);
+    return [];
+  }
+}
+
 function send(res, err) {
   if (err instanceof PlatformError) {
     const fieldErrors = Array.isArray(err.fieldErrors) ? err.fieldErrors : [];
@@ -389,7 +452,8 @@ export function createAccountingRouter({
     try {
       await callerWith(req, "view", "Your console role can't see Accounting organisations.");
       const [summaries, platform] = await Promise.all([accountingOrganizations(timeoutMs), platformOrNot(platformTimeoutMs)]);
-      const organizations = mergeOrganizations(summaries, platform.organizations);
+      const organizations = mergeOrganizations(summaries, platform.organizations, platform.ok);
+      if (platform.ok) await fillHrStates(organizations, platformTimeoutMs);
       res.json({ organizations, counts: countByStatus(organizations), truncated: platform.truncated, platform: platformNote(platform) });
     } catch (err) {
       send(res, err);
@@ -405,8 +469,10 @@ export function createAccountingRouter({
       const [summary, platform] = await Promise.all([accountingOrganization(id, timeoutMs), platformOrNot(platformTimeoutMs)]);
       const [organization] = mergeOrganizations(
         [summary],
-        platform.organizations.filter((o) => o.id === summary.platform_organization_id || o.local_organization_id === summary.id)
+        platform.organizations.filter((o) => o.id === summary.platform_organization_id || o.local_organization_id === summary.id),
+        platform.ok
       );
+      if (platform.ok) await fillHrStates([organization], platformTimeoutMs);
       res.json({ organization, platform: platformNote(platform) });
     } catch (err) {
       send(res, err);
@@ -434,7 +500,7 @@ export function createAccountingRouter({
         throw badAnswer();
       }
       console.log(TAG, "organisation created", summary.id);
-      res.status(201).json({ organization: withPlatform(summary, null) });
+      res.status(201).json({ organization: withPlatform(summary, null, false) });
     } catch (err) {
       send(res, err);
     }
@@ -491,6 +557,41 @@ export function createAccountingRouter({
           status_reason: o.status_reason ?? (reason || null),
         },
       });
+    } catch (err) {
+      send(res, err);
+    }
+  });
+
+  // POST /api/platform/accounting/hr/:tenantId/enable -> { organization: { platform_tenant_id, hr } }. Permission:
+  // approve_companies (Owner, Admin). :tenantId is the platform's tenant for the organisation, which must be linked to
+  // Figbloom Accounting. Switches the hr module on for it on the platform (recorded as console:<your email>), with the
+  // organisation's administrator from Accounting (accountingAdmins()); HR then sets up and links the company and
+  // invites them. Already on: nothing is changed.
+  router.post("/hr/:id/enable", async (req, res) => {
+    try {
+      const caller = await callerWith(req, "approve_companies", "Only an owner or admin can switch HR & Payroll on for an organisation.");
+      const id = String(req.params.id || "");
+      if (!UUID_RE.test(id)) throw new PlatformError(400, "invalid_tenant_id", "That is not an Accounting organisation's platform ID.");
+      if (!caller.email) throw new PlatformError(400, "no_actor_email", "Your login has no email to record this under.");
+
+      const before = await tenantHr(id, platformTimeoutMs);
+      const accountingLink = before.parts.links.find((l) => l.module === MODULE && l.local_tenant_id);
+      if (!accountingLink) throw new PlatformError(404, "not_an_accounting_organization", "That platform account isn't a Figbloom Accounting organisation.");
+      if (before.hr.state === "on") return res.json({ organization: { platform_tenant_id: id, hr: before.hr } });
+
+      // HR invites whoever is listed here (passed on in platform.module.enabled)
+      const admins = await accountingAdmins(String(accountingLink.local_tenant_id), timeoutMs);
+      await callPlatform("PUT", `/tenants/${encodeURIComponent(id)}/modules/hr`, { status: "active", admins, actor_email: caller.email }, platformTimeoutMs);
+      let hr;
+      try {
+        hr = (await tenantHr(id, platformTimeoutMs)).hr;
+      } catch {
+        hr = { state: "enabling", module_status: "active", hr_tenant_id: null };
+      }
+      // switched on; HR links its company shortly
+      if (hr.state === "off" || hr.state === "unknown") hr = { ...hr, state: "enabling" };
+      console.log(TAG, "HR switched on for", id);
+      res.json({ organization: { platform_tenant_id: id, hr } });
     } catch (err) {
       send(res, err);
     }

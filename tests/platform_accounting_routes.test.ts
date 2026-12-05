@@ -261,6 +261,8 @@ describe('GET /api/platform/accounting/organizations', () => {
       },
       last_activity_at: '2026-11-18T07:55:00.000Z', platform_organization_id: FIGBLOOM,
       in_accounting: true, organization_id: FIGBLOOM, status: 'active', status_reason: null,
+      // no platform tenant in the list: no HR state, nothing asked
+      platform_tenant_id: null, hr: null,
     });
     expect(body.organizations[1]).toMatchObject({ id: 'org_paused', status: 'suspended', status_reason: 'Unpaid' });
     expect(body.organizations[2]).toMatchObject({ id: 'org_local', platform_organization_id: null, organization_id: BY_LOCAL, status: 'active' });
@@ -551,5 +553,154 @@ describe('POST /api/platform/accounting/organizations/:organizationId/status', (
     expect(text).not.toContain(CLIENT_SECRET);
     expect(text).not.toContain(ACCOUNTING_SECRET);
     expect(text).not.toContain('deliveries');
+  });
+});
+
+describe('HR & Payroll per Accounting organisation (as for Fleet companies)', () => {
+  // the two that need it now: Figbloom Digital Group and Kiruti Farms LTD
+  const T_FIGBLOOM = '8ee5cddc-5016-4e43-8a40-cc92a1d9fb0c';
+  const T_KIRUTI = '0f8aa597-42db-487d-a585-8d5edfd9d61d';
+  const T_LOCAL = '55555555-5555-4555-8555-555555555555';
+  const T_NAMED = '66666666-6666-4666-8666-666666666666';
+  const KIRUTI_ORG = '77777777-7777-4777-8777-777777777777';
+  const tenant = (id: string, localId: string, extra: Row = {}) => ({ id, name: localId, links: [{ module: 'accounting', local_tenant_id: localId, local_slug: localId }], ...extra });
+  const tenants: Record<string, Row> = {};
+  const hrOn = new Set<string>();
+  const enable = (as: string, id: string) => call(as, `/hr/${id}/enable`, { method: 'POST' });
+  const puts = () => fake.apiCalls.filter((c) => c.method === 'PUT');
+
+  beforeEach(() => {
+    fake.organizations.push(summary('org_kiruti', 'Kiruti Farms LTD', { platformOrganizationId: KIRUTI_ORG }));
+    fake.orgs[0] = org(FIGBLOOM, 'active', 'org_figbloom', { tenants: [tenant(T_FIGBLOOM, 'org_figbloom')] });
+    fake.orgs.push(org(KIRUTI_ORG, 'active', 'org_kiruti', {
+      tenants: [tenant(T_KIRUTI, 'org_kiruti', { links: [{ module: 'accounting', local_tenant_id: 'org_kiruti' }, { module: 'hr', local_tenant_id: 'hr-co-kiruti' }] })],
+    }));
+    // two tenants: the one Accounting linked with the organisation's ID is the one
+    fake.orgs[2] = org(BY_LOCAL, 'active', 'org_local', {
+      tenants: [tenant('99999999-9999-4999-8999-999999999990', 'other-branch', { links: [] }), tenant(T_LOCAL, 'org_local')],
+    });
+    tenants[T_FIGBLOOM] = { modules: [{ module: 'accounting', status: 'active' }], links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] };
+    tenants[T_KIRUTI] = { modules: [], links: [{ module: 'accounting', local_tenant_id: 'org_kiruti' }, { module: 'hr', local_tenant_id: 'hr-co-kiruti' }] };
+    tenants[T_LOCAL] = { modules: [{ module: 'hr', status: 'active' }], links: [{ module: 'accounting', local_tenant_id: 'org_local' }] };
+    tenants[T_NAMED] = { modules: [], links: [{ module: 'accounting', local_tenant_id: 'org_fresh' }] };
+    hrOn.clear();
+    fake.platformOverride = (method, path) => {
+      const g = path.match(/^\/tenants\/([^/]+)$/);
+      if (method === 'GET' && g) {
+        const t = tenants[g[1]];
+        if (!t) return { status: 404, json: { error: { code: 'tenant_not_found', message: 'No such account' } } };
+        const modules = [...(t.modules as Row[]), ...(hrOn.has(g[1]) ? [{ module: 'hr', status: 'active' }] : [])];
+        return { status: 200, json: { tenant: { id: g[1], legal_name: 'X' }, modules, links: t.links } };
+      }
+      if (method === 'PUT' && /^\/tenants\/[^/]+\/modules\/hr$/.test(path)) {
+        hrOn.add(path.split('/')[2]);
+        return { status: 200, json: { module: { module: 'hr', status: 'active' }, event: {} } };
+      }
+      return null;
+    };
+  });
+
+  it('each organisation shows its platform tenant and HR state: linked is on; not linked is asked about', async () => {
+    const body = await (await call('view')).json();
+    const byId = Object.fromEntries(body.organizations.map((o: Row) => [o.id, o]));
+    expect(byId.org_kiruti).toMatchObject({ platform_tenant_id: T_KIRUTI, hr: { state: 'on', hr_tenant_id: 'hr-co-kiruti' } });
+    expect(byId.org_figbloom).toMatchObject({ platform_tenant_id: T_FIGBLOOM, hr: { state: 'off', module_status: null } });
+    expect(byId.org_local).toMatchObject({ platform_tenant_id: T_LOCAL, hr: { state: 'enabling', module_status: 'active' } });
+    // not on the platform yet: no tenant, no HR state
+    expect(byId.org_fresh).toMatchObject({ platform_tenant_id: null, hr: null });
+    // linked ones are not asked about again
+    expect(fake.apiCalls.filter((c) => c.path.startsWith('/tenants/')).map((c) => c.path).sort()).toEqual([`/tenants/${T_FIGBLOOM}`, `/tenants/${T_LOCAL}`].sort());
+    // Accounting's own field for it never reaches the browser under another name
+    expect(JSON.stringify(body)).not.toContain('summary_tenant_id');
+  });
+
+  it("uses the tenant Accounting names (platformTenantId) when the platform's list has none", async () => {
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_fresh' ? { ...o, platformTenantId: T_NAMED } : o));
+    const body = await (await call('view')).json();
+    expect(body.organizations.find((o: Row) => o.id === 'org_fresh')).toMatchObject({ platform_tenant_id: T_NAMED, hr: { state: 'off' } });
+    // not a UUID: ignored
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_fresh' ? { ...o, platformTenantId: 'nope' } : o));
+    const again = await (await call('view')).json();
+    expect(again.organizations.find((o: Row) => o.id === 'org_fresh')).toMatchObject({ platform_tenant_id: null, hr: null });
+  });
+
+  it('without the platform: no tenant and no HR state, so nothing can be switched on', async () => {
+    process.env.PLATFORM_API_URL = '';
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_fresh' ? { ...o, platformTenantId: T_NAMED } : o));
+    const body = await (await call('view')).json();
+    expect(body.platform.ok).toBe(false);
+    for (const o of body.organizations) expect(o).toMatchObject({ platform_tenant_id: null, hr: null });
+  });
+
+  it('the detail carries the HR state too', async () => {
+    const body = await (await call('view', '/organizations/org_figbloom')).json();
+    expect(body.organization).toMatchObject({ platform_tenant_id: T_FIGBLOOM, hr: { state: 'off' } });
+  });
+
+  it("Enable: switches hr on with the organisation's administrator as an accounting_admin, recorded under the caller", async () => {
+    const res = await enable('adm', T_FIGBLOOM);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ organization: { platform_tenant_id: T_FIGBLOOM, hr: { state: 'enabling', module_status: 'active', hr_tenant_id: null } } });
+    expect(puts()).toHaveLength(1);
+    expect(puts()[0].path).toBe(`/tenants/${T_FIGBLOOM}/modules/hr`);
+    // no source (the platform names it "console") and no fleet_ / property_ role: HR sets it up as a standalone company
+    expect(puts()[0].body).toEqual({
+      status: 'active', actor_email: 'adm@figbloom.org',
+      admins: [{ email: 'admin@org_figbloom.co.ke', name: 'Admin of Figbloom', role: 'accounting_admin' }],
+    });
+    // the admin was read from Accounting's summary of the organisation the tenant is linked to
+    expect(fake.accountingCalls.map((c) => c.path)).toEqual(['/accounting/api/platform/organizations/org_figbloom']);
+    expect(logs.some((l) => l.includes('[platform/accounting] HR switched on for') && l.includes(T_FIGBLOOM))).toBe(true);
+  });
+
+  it('what HR does with it: a standalone company (console), never a Schools, Fleet or Property one', async () => {
+    await enable('adm', T_FIGBLOOM);
+    const events = await import('../platform_events_routes.js');
+    const data = { module: 'hr', source: 'console', admins: puts()[0].body.admins };
+    expect(events.setupSource(data)).toBe('console');
+    expect(events.setupSource({ ...data, source: undefined })).toBe('console');
+  });
+
+  it('already on: nothing is changed', async () => {
+    const res = await enable('own', T_KIRUTI);
+    expect(res.status).toBe(200);
+    expect((await res.json()).organization).toEqual({ platform_tenant_id: T_KIRUTI, hr: { state: 'on', module_status: null, hr_tenant_id: 'hr-co-kiruti' } });
+    expect(puts()).toEqual([]);
+  });
+
+  it("only approve_companies; a bad id is a 400; another product's account is a 404; needs an email", async () => {
+    for (const as of ['sup', 'view']) expect((await enable(as, T_FIGBLOOM)).status).toBe(403);
+    expect((await call(null, `/hr/${T_FIGBLOOM}/enable`, { method: 'POST' })).status).toBe(401);
+    expect((await (await enable('adm', 'nope')).json()).error.code).toBe('invalid_tenant_id');
+    expect((await (await enable('no-email', T_FIGBLOOM)).json()).error.code).toBe('no_actor_email');
+    tenants[T_FIGBLOOM] = { modules: [], links: [{ module: 'fleet', local_tenant_id: 'cmp_1' }] };
+    const res = await enable('adm', T_FIGBLOOM);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error.code).toBe('not_an_accounting_organization');
+    expect(puts()).toEqual([]);
+  });
+
+  it("Accounting down, or no admin with a real address: still switched on, with nobody to invite", async () => {
+    fake.accountingOverride = () => ({ status: 500, json: {} });
+    expect((await enable('adm', T_FIGBLOOM)).status).toBe(200);
+    expect(puts()[0].body.admins).toEqual([]);
+    fake.accountingOverride = null;
+    hrOn.clear();
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_figbloom' ? { ...o, admin: null } : o));
+    expect((await enable('adm', T_FIGBLOOM)).status).toBe(200);
+    expect(puts()[1].body.admins).toEqual([]);
+  });
+
+  it("passes the platform's refusal through, and says when it isn't connected", async () => {
+    const before = fake.platformOverride!;
+    fake.platformOverride = (method, path) =>
+      method === 'PUT' ? { status: 409, json: { error: { code: 'tenant_merged', message: 'This account was merged' } } } : before(method, path);
+    const res = await enable('adm', T_FIGBLOOM);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.code).toBe('tenant_merged');
+    process.env.PLATFORM_API_URL = '';
+    const off = await enable('adm', T_FIGBLOOM);
+    expect(off.status).toBe(503);
+    expect((await off.json()).error.code).toBe('platform_not_connected');
   });
 });

@@ -12,8 +12,8 @@ vi.mock('./adminApi', async (importOriginal) => ({
 
 import { ApiError } from './adminApi';
 import {
-  accountingActions, accountingProblem, accountingTotals, createAccountingOrganisation, fieldErrorsByPath, filterOrganisations,
-  listAccountingOrganisations, registered, setAccountingOrganisationStatus, statusOf, type AccountingOrganisation,
+  accountingActions, accountingProblem, accountingTotals, createAccountingOrganisation, enableAccountingHr, fieldErrorsByPath, filterOrganisations,
+  listAccountingOrganisations, registered, setAccountingOrganisationStatus, statusOf, withAccountingHr, type AccountingOrganisation,
 } from './platformAccounting';
 
 const organisation = (id: string, status: string | null, extra: Partial<AccountingOrganisation> = {}): AccountingOrganisation => ({
@@ -105,5 +105,17 @@ describe('the Accounting console API', () => {
     http.answer = { organization: { organization_id: 'org-a', status: 'suspended', status_reason: 'Unpaid' } };
     expect(await setAccountingOrganisationStatus('org-a', 'suspend', ' Unpaid ')).toEqual({ organization_id: 'org-a', status: 'suspended', status_reason: 'Unpaid' });
     expect(http.calls).toEqual([['POST', '/platform/accounting/organizations/org-a/status', { action: 'suspend', reason: 'Unpaid' }]]);
+  });
+
+  it("switches HR & Payroll on by the platform tenant's ID, and puts the new state in the list", async () => {
+    const hr = { state: 'enabling' as const, module_status: 'active', hr_tenant_id: null };
+    http.answer = { organization: { platform_tenant_id: 't-1', hr } };
+    expect(await enableAccountingHr('t-1')).toEqual(hr);
+    expect(http.calls).toEqual([['POST', '/platform/accounting/hr/t-1/enable']]);
+    const off = { state: 'off' as const, module_status: null, hr_tenant_id: null };
+    const list = [organisation('a', 'active', { platform_tenant_id: 't-1', hr: off }), organisation('b', 'active', { platform_tenant_id: 't-2', hr: off })];
+    expect(withAccountingHr(list, 't-1', hr).map((o) => o.hr?.state)).toEqual(['enabling', 'off']);
+    http.answer = { organization: {} };
+    await expect(enableAccountingHr('t-1')).rejects.toThrow(/does not understand/);
   });
 });
