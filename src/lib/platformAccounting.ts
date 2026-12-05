@@ -1,11 +1,13 @@
 import { ApiError, apiRequest } from './adminApi';
+import type { FleetHr } from './platformFleet';
 
 // Figbloom Accounting's organisations in the console (/platform/accounting/organizations; ERP/ACCOUNTING_CONTRACT.md
 // phase 3, the CRM_PLATFORM_CONTRACT pattern with product "accounting"). Accounting's own summaries (admin, members,
 // invitations, expenses and invoices this month, open approvals, connected integrations, last activity: counts and
 // names only, never an amount) joined by bloomHR's backend (platform_accounting_routes.js) to the platform's status for
 // each organisation. Figbloom staff create organisations here (through Accounting); suspending and reactivating are
-// decided on the Figbloom platform, as for CRM, and Accounting applies them. Nothing to approve.
+// decided on the Figbloom platform, as for CRM, and Accounting applies them. Nothing to approve. HR & Payroll per
+// organisation (Off / Enabling / On, with Enable), as for Fleet companies.
 
 // the same helper as CRM's: the form's field errors from a refused create, by field
 export { fieldErrorsByPath } from './platformCrm';
@@ -60,7 +62,14 @@ export interface AccountingOrganisation {
   /** the platform's decision; null until registered */
   status: string | null;
   status_reason: string | null;
+  /** the platform's account (tenant) for it, where HR & Payroll is switched on; null until registered (or without the platform) */
+  platform_tenant_id?: string | null;
+  /** HR & Payroll for it; null without a platform account */
+  hr?: AccountingHr | null;
 }
+
+/** off: not switched on; enabling: switched on, HR hasn't linked its company yet; on: linked; unknown: couldn't ask. */
+export type AccountingHr = FleetHr;
 
 export interface AccountingOrganisationsList {
   organizations: AccountingOrganisation[];
@@ -189,3 +198,36 @@ export async function getAccountingOrganisation(id: string): Promise<AccountingO
   if (!result?.organization?.id) throw new Error(NOT_UNDERSTOOD);
   return withCounts(result.organization);
 }
+
+const PLATFORM_NOT_UNDERSTOOD = 'The Figbloom platform sent something the console does not understand.';
+
+/**
+ * Switches HR & Payroll on for an Accounting organisation (its platform account). Returns its HR state now and how
+ * many admins were sent for HR to invite (0: Accounting gave none, or didn't answer).
+ */
+export async function enableAccountingHr(platformTenantId: string): Promise<{ hr: AccountingHr; admins_invited: number }> {
+  const result = await apiRequest<{ organization?: { platform_tenant_id: string; hr?: AccountingHr; admins_invited?: number } }>(
+    'POST',
+    `/platform/accounting/hr/${encodeURIComponent(platformTenantId)}/enable`
+  );
+  if (!result?.organization?.hr) throw new Error(PLATFORM_NOT_UNDERSTOOD);
+  const n = Number(result.organization.admins_invited);
+  return { hr: result.organization.hr, admins_invited: Number.isFinite(n) ? n : 0 };
+}
+
+/** One organisation's HR state now (its platform account), to follow it while it is Enabling. */
+export async function getAccountingHr(platformTenantId: string): Promise<AccountingHr> {
+  const result = await apiRequest<{ organization?: { platform_tenant_id: string; hr?: AccountingHr } }>(
+    'GET',
+    `/platform/accounting/hr/${encodeURIComponent(platformTenantId)}`
+  );
+  if (!result?.organization?.hr) throw new Error(PLATFORM_NOT_UNDERSTOOD);
+  return result.organization.hr;
+}
+
+/** The list with one organisation's HR state replaced (after switching it on). */
+export const withAccountingHr = (list: AccountingOrganisation[], platformTenantId: string, hr: AccountingHr) =>
+  list.map((o) => (o.platform_tenant_id === platformTenantId ? { ...o, hr } : o));
+
+/** HR & Payroll can be switched on only for an active organisation on the platform, with a platform account. */
+export const hrEnableable = (o: AccountingOrganisation) => o.status === 'active' && !!o.platform_tenant_id;

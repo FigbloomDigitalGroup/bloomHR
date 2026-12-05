@@ -215,18 +215,26 @@ function personId(data) {
 }
 
 /**
- * Which product a platform.module.enabled is for: data.source / data.product when the platform names one, else
- * "fleet" or "property" when the console named that product's people (admin roles fleet_*, property_*), else "schools"
- * (as before Fleet). HR corrects
- * it from the first staff event if it guessed wrong (platform_upsert_staff()).
+ * Which product a platform.module.enabled is for: data.source / data.product when the platform names one of HR's
+ * products, else "fleet" or "property" when the console named that product's people (admin roles fleet_*, property_*),
+ * else "schools" when it named a school's (school_*). Otherwise a switch-on that names a standalone source (portal,
+ * signup, console, payment), or a Figbloom Accounting organisation's admins (accounting_*), is a standalone company:
+ * that source ("console" for Accounting's admins without one). Anything else is "schools" (as before Fleet). HR
+ * corrects it from the first staff event if it guessed wrong (platform_upsert_staff()).
+ * (platform_enable_hr() itself still files a source it doesn't know as schools: only platform_setup_hr(), with
+ * PLATFORM_SETUP_FROM_PROFILE on, keeps a standalone source.)
  */
 export function enabledSource(data) {
   for (const key of ["source", "product", "source_module"]) {
     if (STAFF_SOURCES.includes(data?.[key])) return data[key];
   }
   const admins = Array.isArray(data?.admins) ? data.admins : [];
-  if (admins.some((a) => typeof a?.role === "string" && /^fleet_/.test(a.role))) return "fleet";
-  if (admins.some((a) => typeof a?.role === "string" && /^property_/.test(a.role))) return "property";
+  const roles = admins.map((a) => (typeof a?.role === "string" ? a.role : ""));
+  if (roles.some((r) => /^fleet_/.test(r))) return "fleet";
+  if (roles.some((r) => /^property_/.test(r))) return "property";
+  if (roles.some((r) => /^school_/.test(r))) return "schools";
+  if (STANDALONE_SOURCES.includes(data?.source)) return data.source;
+  if (roles.some((r) => /^accounting_/.test(r))) return "console";
   return "schools";
 }
 

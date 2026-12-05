@@ -66,9 +66,10 @@ beforeEach(() => {
 });
 
 describe('PLATFORM_SETUP_FROM_PROFILE off (the default)', () => {
-  it('is exactly as before: platform_enable_hr, the profile ignored, no member reports', async () => {
+  it('is as before: platform_enable_hr, the profile ignored, no member reports; a standalone source is passed as it is', async () => {
     const result = await apply({ tenant: { name: 'Kiruti Farms Limited', slug: 'kiruti' }, admins: [{ email: 'Owner@Kiruti.example', role: 'owner' }], source: 'portal', profile: PROFILE, branches: BRANCHES });
-    expect(calls).toEqual([{ fn: 'enableHr', args: { platformTenantId: PT, name: 'Kiruti Farms Limited', slug: 'kiruti', admins: [{ email: 'owner@kiruti.example' }], source: 'schools' } }]);
+    // enabledSource() no longer says schools for a standalone source (platform_enable_hr() still files a source it doesn't know as schools)
+    expect(calls).toEqual([{ fn: 'enableHr', args: { platformTenantId: PT, name: 'Kiruti Farms Limited', slug: 'kiruti', admins: [{ email: 'owner@kiruti.example' }], source: 'portal' } }]);
     expect(platformCalls).toEqual([{ method: 'PUT', path: `/tenants/${PT}/links/hr`, body: { local_tenant_id: 'hr-1', local_slug: 'kiruti' } }]);
     expect(reported).toEqual([]);
     expect(result).toBe('company hr-1 created, 1 admin(s) invited, linked');

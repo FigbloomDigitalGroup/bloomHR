@@ -12,8 +12,8 @@ vi.mock('./adminApi', async (importOriginal) => ({
 
 import { ApiError } from './adminApi';
 import {
-  accountingActions, accountingProblem, accountingTotals, createAccountingOrganisation, fieldErrorsByPath, filterOrganisations,
-  listAccountingOrganisations, registered, setAccountingOrganisationStatus, statusOf, type AccountingOrganisation,
+  accountingActions, accountingProblem, accountingTotals, createAccountingOrganisation, enableAccountingHr, fieldErrorsByPath, filterOrganisations, getAccountingHr, hrEnableable,
+  listAccountingOrganisations, registered, setAccountingOrganisationStatus, statusOf, withAccountingHr, type AccountingOrganisation,
 } from './platformAccounting';
 
 const organisation = (id: string, status: string | null, extra: Partial<AccountingOrganisation> = {}): AccountingOrganisation => ({
@@ -105,5 +105,33 @@ describe('the Accounting console API', () => {
     http.answer = { organization: { organization_id: 'org-a', status: 'suspended', status_reason: 'Unpaid' } };
     expect(await setAccountingOrganisationStatus('org-a', 'suspend', ' Unpaid ')).toEqual({ organization_id: 'org-a', status: 'suspended', status_reason: 'Unpaid' });
     expect(http.calls).toEqual([['POST', '/platform/accounting/organizations/org-a/status', { action: 'suspend', reason: 'Unpaid' }]]);
+  });
+
+  it("switches HR & Payroll on by the platform tenant's ID, says how many admins were sent, and puts the new state in the list", async () => {
+    const hr = { state: 'enabling' as const, module_status: 'active', hr_tenant_id: null };
+    http.answer = { organization: { platform_tenant_id: 't-1', hr, admins_invited: 1 } };
+    expect(await enableAccountingHr('t-1')).toEqual({ hr, admins_invited: 1 });
+    expect(http.calls).toEqual([['POST', '/platform/accounting/hr/t-1/enable']]);
+    http.answer = { organization: { platform_tenant_id: 't-1', hr } };
+    expect((await enableAccountingHr('t-1')).admins_invited).toBe(0);
+    const off = { state: 'off' as const, module_status: null, hr_tenant_id: null };
+    const list = [organisation('a', 'active', { platform_tenant_id: 't-1', hr: off }), organisation('b', 'active', { platform_tenant_id: 't-2', hr: off })];
+    expect(withAccountingHr(list, 't-1', hr).map((o) => o.hr?.state)).toEqual(['enabling', 'off']);
+    http.answer = { organization: {} };
+    await expect(enableAccountingHr('t-1')).rejects.toThrow(/does not understand/);
+  });
+
+  it('reads one HR state by the platform tenant', async () => {
+    const hr = { state: 'on' as const, module_status: 'active', hr_tenant_id: 'hr-1' };
+    http.answer = { organization: { platform_tenant_id: 't-1', hr } };
+    expect(await getAccountingHr('t-1')).toEqual(hr);
+    expect(http.calls).toEqual([['GET', '/platform/accounting/hr/t-1']]);
+  });
+
+  it('HR can be switched on only for an active organisation with a platform account', () => {
+    expect(hrEnableable(organisation('a', 'active', { platform_tenant_id: 't-1' }))).toBe(true);
+    expect(hrEnableable(organisation('a', 'suspended', { platform_tenant_id: 't-1' }))).toBe(false);
+    expect(hrEnableable(organisation('a', 'active', { platform_tenant_id: null }))).toBe(false);
+    expect(hrEnableable(organisation('a', null, { platform_tenant_id: 't-1' }))).toBe(false);
   });
 });

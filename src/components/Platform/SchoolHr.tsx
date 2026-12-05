@@ -20,8 +20,8 @@ interface HrPayrollCellProps {
   name: string;
   state: HrState;
   canEnable: boolean;
-  /** switches it on; resolves the state now */
-  enable: () => Promise<HrState>;
+  /** switches it on; resolves the state now, or the state and a warning to show instead of the usual message */
+  enable: () => Promise<HrState | { state: HrState; warning?: string | null }>;
   /** what HR does, for the confirm dialog */
   explain: string;
   /** who HR invites, for the toast ("the school's admins") */
@@ -43,8 +43,11 @@ export function HrPayrollCell({
   const confirm = async () => {
     setBusy(true);
     try {
-      const now = await enable();
-      toast.success(
+      const answer = await enable();
+      const now = typeof answer === 'string' ? answer : answer.state;
+      const warning = typeof answer === 'string' ? null : answer.warning;
+      if (warning) toast(warning, { duration: 10000 });
+      else toast.success(
         now === 'on'
           ? `${name}: HR & Payroll is on.`
           : `${name}: HR & Payroll is being switched on. Figbloom HR creates the company and invites ${invitees}.`

@@ -405,6 +405,31 @@ describe('Figbloom Property (property.staff.*, ERP/PROPERTY_HR_CONTRACT.md)', ()
     expect(mod.enabledSource({ admins: [{ role: 'owner' }] })).toBe('schools');
   });
 
+  it('enabledSource: an Accounting organisation, or a standalone source, is never Schools (whatever PLATFORM_SETUP_FROM_PROFILE says)', () => {
+    const accounting = [{ email: 'admin@kiruti.co.ke', name: 'Admin', role: 'accounting_admin' }];
+    // what the console's Accounting page sends, and what the platform adds (source console, or portal for a request)
+    expect(mod.enabledSource({ module: 'hr', source: 'console', admins: accounting })).toBe('console');
+    expect(mod.enabledSource({ module: 'hr', source: 'portal', admins: accounting })).toBe('portal');
+    expect(mod.enabledSource({ module: 'hr', admins: accounting })).toBe('console');
+    expect(mod.enabledSource({ module: 'hr', admins: [], source: 'console' })).toBe('console');
+    for (const source of ['portal', 'signup', 'payment']) expect(mod.enabledSource({ source })).toBe(source);
+    // the other products are still read from their admins, whatever source the platform names
+    expect(mod.enabledSource({ source: 'console', admins: [{ role: 'fleet_owner' }] })).toBe('fleet');
+    expect(mod.enabledSource({ source: 'console', admins: [{ role: 'property_owner' }] })).toBe('property');
+    expect(mod.enabledSource({ source: 'console', admins: [{ role: 'school_admin' }] })).toBe('schools');
+    expect(mod.enabledSource({ source: 'schools', admins: accounting })).toBe('schools');
+    // nothing said at all: as before
+    expect(mod.enabledSource({})).toBe('schools');
+    // and with the profile path, the same answer for Accounting
+    expect(mod.setupSource({ source: 'console', admins: accounting })).toBe('console');
+    expect(mod.setupSource({ source: 'console', admins: [{ role: 'school_admin' }] })).toBe('console');
+  });
+
+  it('module.enabled for an Accounting organisation, with the profile switch off, passes source console (never schools)', async () => {
+    await deliver(propertyEnabled({ source: 'console', admins: [{ email: 'admin@kiruti.co.ke', name: 'Admin', role: 'accounting_admin' }] }));
+    expect(db.sources).toEqual(['console']);
+  });
+
   it('module.enabled for a Property workspace passes source property', async () => {
     await deliver(propertyEnabled());
     expect(db.sources).toEqual(['property']);
