@@ -9,13 +9,31 @@
 // Both share PLATFORM_API_URL and PLATFORM_TOKEN_URL. Each client keeps its own token until a minute before it
 // expires, and asks for one token at a time. The client secret and the token are never logged nor sent back.
 //
-// Errors are PlatformError { status, code, message }: the platform's 4xx pass through (except 401/403: the client's
-// own credential was refused, so after one retry with a new token that is a 502); anything else (unreachable, a
-// timeout, 5xx, not JSON) is a 502 platform_unavailable; missing settings are a 503 platform_not_connected.
+// Errors are PlatformError { status, code, message }: the platform's 4xx pass through, 403 included; anything else
+// (unreachable, a timeout, 5xx, not JSON) is a 502 platform_unavailable; missing settings are a 503
+// platform_not_connected.
+//
+// The credential: only a refusal of the token itself is treated as "the client's own credential was refused" (the
+// token is dropped, the call tried once more with a new one, then a 502 that says to check the settings):
+//   401                          always (the platform's own 401s are all about the token: services/platform/src/auth.ts)
+//   403 without an error body    API Gateway's authorizer refusing the token's scope (it answers {"message":...}, not the
+//                                platform's { error: { code, message } })
+// A 403 with the platform's error body is the platform deciding about this request ("This account does not have hr",
+// "Only an owner ..."): a PlatformError(403, code, message) like any other 4xx, never retried. The platform has no
+// error code of its own for a bad token on a 403 (every one of its 403s is code "forbidden").
 
 export const PLATFORM_TIMEOUT_MS = 8 * 1000;
 const TOKEN_MARGIN_MS = 60 * 1000; // a token is renewed a minute before it expires
 const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** The platform's own error body: { error: { code, message } }. */
+const platformError = (payload) => {
+  const e = payload?.error;
+  return e && typeof e === "object" && typeof e.code === "string" && CODE_RE.test(e.code) ? e : null;
+};
+
+/** Whether an answer refuses the client's token (see the top of this file), not this one request. */
+export const credentialRefused = (status, payload) => status === 401 || (status === 403 && !platformError(payload));
 
 export class PlatformError extends Error {
   constructor(status, code, message) {
@@ -135,7 +153,7 @@ export function createPlatformClient({ clientIdEnv, clientSecretEnv, scope, tag,
       if (payload === null || typeof payload !== "object") throw unavailable();
       return payload;
     }
-    if (response.status === 401 || response.status === 403) {
+    if (credentialRefused(response.status, payload)) {
       resetToken();
       if (!retried) return call(method, path, body, timeoutMs, true);
       console.error(tag, `the platform refused ${who.toLowerCase()}'s credential`, response.status);

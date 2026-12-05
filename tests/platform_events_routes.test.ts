@@ -474,13 +474,15 @@ describe('the outbox (hr.employee.left)', () => {
     platform.answer = (_m, _p) => {
       const n = platform.calls.length;
       if (n === 1) return new PlatformError(502, 'platform_unavailable', 'down');
-      if (n === 2) return new PlatformError(403, 'forbidden', 'This client speaks for hr');
+      if (n === 2) return new PlatformError(400, 'invalid_request', 'data is not an object');
       return new PlatformError(429, 'too_many', 'slow down');
     };
     expect(await (await flush()).json()).toEqual({ ok: true, sent: 0, retrying: 2, failed: 1 });
     expect(db.finished.map(([id, , , retry]) => [id, retry])).toEqual([['e1', true], ['e2', false], ['e3', true]]);
     expect(mod.retryable(new PlatformError(404, 'tenant_not_found', 'x'))).toBe(true);
     expect(mod.retryable(new PlatformError(400, 'invalid', 'x'))).toBe(false);
+    // a 403 is the platform refusing HR's client itself (a setting): tried again, as when it reached HR as a 502
+    expect(mod.retryable(new PlatformError(403, 'forbidden', 'This client sends hr.* events'))).toBe(true);
     expect(mod.retryable(new Error('network'))).toBe(true);
   });
 });

@@ -202,6 +202,12 @@ describe('redeeming the code', () => {
     expect(location(await open())).toBe(`${SITE}/handoff?status=error`);
   });
 
+  it('the platform refusing HR itself (403) is the error page too, not "expired link", as before', async () => {
+    platform.answer = () => new PlatformError(403, 'forbidden', 'Product services only');
+    expect(location(await open())).toBe(`${SITE}/handoff?status=error`);
+    expect(db.log).toEqual([expect.objectContaining({ outcome: 'error', detail: 'redeem 403 forbidden' })]);
+  });
+
   it('no code, or a malformed one, is not sent to the platform', async () => {
     expect(location(await open(''))).toBe(`${SITE}/handoff?status=invalid`);
     expect(location(await open('?code=short'))).toBe(`${SITE}/handoff?status=invalid`);
