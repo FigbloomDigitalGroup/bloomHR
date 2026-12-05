@@ -30,6 +30,8 @@ import { loadStaySignedIn } from './lib/mfaApi';
 import { isHiddenModule } from './lib/hiddenModules';
 import { usesStaffPortal } from './lib/routeModules';
 import { isConsoleHost } from './lib/console';
+import { autoSignInReturn, noteAutoAttempt, takeReturnPath } from './lib/figbloomAutoSignIn';
+import { startFigbloomSignIn } from './lib/figbloomSignIn';
 import FigbloomBar from './components/Layout/FigbloomBar';
 import { figbloomBarEnabled, syncPrerenderCookie } from './lib/figbloomBar';
 
@@ -265,6 +267,8 @@ function WorkspaceApp() {
   // portal; and two sign-in handlers raced to navigate with different roles.
   const [landingPending, setLandingPending] = useState(false);
   const goToLanding = useCallback(() => setLandingPending(true), []);
+  // on the way to Figbloom's sign-in, started by HR itself: the loader, not a flash of /login
+  const [autoSigningIn, setAutoSigningIn] = useState(false);
   // the colour theme saved on the account applies on every device the person signs in on
   useEffect(() => {
     if (session?.user?.id) void syncThemeWithAccount();
@@ -337,7 +341,8 @@ function WorkspaceApp() {
     const target = landingTarget(companyState, session?.user?.id);
     if (!target) return;
     setLandingPending(false);
-    navigate(target, { replace: true });
+    // after a sign-in HR started by itself: the page they asked for (lib/figbloomAutoSignIn.ts), else the landing page
+    navigate(takeReturnPath() ?? target, { replace: true });
   }, [landingPending, companyState, session?.user?.id, navigate]);
   const [searchParams] = useSearchParams();
 
@@ -834,6 +839,19 @@ function WorkspaceApp() {
         } else {
           setUser(null);
           const currentPath = location.pathname;
+          // from the ERP portal or the Figbloom bar (?figbloom_company=), with no HR session: Figbloom sign-in by
+          // itself, back to this page afterwards (lib/figbloomAutoSignIn.ts); a direct visit goes on as before
+          const autoReturn = autoSignInReturn({
+            location: { pathname: location.pathname, search: location.search, hash: location.hash, origin: window.location.origin },
+            hasSession: false,
+            consoleHost: isConsoleHost(),
+          });
+          if (autoReturn) {
+            noteAutoAttempt();
+            setAutoSigningIn(true);
+            startFigbloomSignIn('customers', null, { auto: true, returnTo: autoReturn }).catch(() => setAutoSigningIn(false));
+            return;
+          }
           // /handoff: arriving from Figbloom Schools, before anyone is signed in
           const publicPaths = ['/login', '/update-password', '/mfa', '/join', '/offer', '/create-company', '/handoff', '/auth/figbloom'];
 
@@ -1003,7 +1021,7 @@ function WorkspaceApp() {
   const mobileNav = useMobileNav();
   const switchingCompany = useCompanySwitching();
 
-  if (!authChecked || isInitializing) {
+  if (!authChecked || isInitializing || autoSigningIn) {
     return <Loader />;
   }
 

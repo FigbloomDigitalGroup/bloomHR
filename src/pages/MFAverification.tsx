@@ -1,3 +1,4 @@
+import { takeReturnPath } from '../lib/figbloomAutoSignIn';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
@@ -42,7 +43,8 @@ export default function MFAVerification() {
   const finish = useCallback(() => {
     clearMfaFlags();
     sessionStorage.setItem('mfaCompleted', 'true');
-    navigate('/dashboard', { replace: true });
+    // the page asked for before a sign-in HR started by itself (lib/figbloomAutoSignIn.ts), else the dashboard
+    navigate(takeReturnPath() ?? '/dashboard', { replace: true });
   }, [navigate]);
 
   const backToLogin = useCallback(async () => {

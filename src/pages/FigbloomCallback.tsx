@@ -4,6 +4,7 @@ import AuthShell, { authLinkClass } from '../components/Company/AuthShell';
 import { LoaderBlock } from '../components/UI/FigbloomLoader';
 import { exchangeFigbloomCode, readFigbloomReturn, startFigbloomSignIn, type FigbloomPool } from '../lib/figbloomSignIn';
 import { checkCanSignIn } from '../lib/signInChecks';
+import { clearAutoAttempt, keepReturnPath } from '../lib/figbloomAutoSignIn';
 
 // Pages a sign-in may come back to (an invitation, creating a company), never another site
 const NEXT_PAGES = /^\/(join|create-company)(\?[^#]*)?$/;
@@ -34,6 +35,12 @@ export default function FigbloomCallback({ pool, onLoginSuccess }: Props) {
     const back = readFigbloomReturn(pool, new URLSearchParams(window.location.search));
     // the code must not stay in the address bar or the history
     window.history.replaceState(null, '', window.location.pathname);
+    // a try HR started by itself that didn't work (no Figbloom session, cancelled, expired): HR's /login as usual, and
+    // this tab doesn't try by itself again for a while (lib/figbloomAutoSignIn.ts)
+    if ('error' in back && back.auto && pool === 'customers') {
+      window.location.replace('/login');
+      return;
+    }
     const signIn = async () => {
       if ('error' in back) throw new Error(back.error);
       const { tokenHash } = await exchangeFigbloomCode(back);
@@ -52,6 +59,11 @@ export default function FigbloomCallback({ pool, onLoginSuccess }: Props) {
       }
       const check = await checkCanSignIn(data.user.id, data.user.email ?? '');
       if (!check.ok) throw new Error(check.message);
+      if (back.auto) {
+        // signed in: the page they asked for opens next (App's landing step), and a later arrival may try again
+        keepReturnPath(back.returnTo);
+        clearAutoAttempt();
+      }
       onLoginSuccess(check.userData);
     };
     signIn().catch((err: unknown) => setError(err instanceof Error ? err.message : 'Sign-in failed. Please try again.'));

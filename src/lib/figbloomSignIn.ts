@@ -44,14 +44,23 @@ function config(pool: FigbloomPool) {
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const randomString = (size: number) => base64url(crypto.getRandomValues(new Uint8Array(size)));
 
+/** How a sign-in was started: by the person (a click), or by HR itself (lib/figbloomAutoSignIn.ts). */
+export interface StartOptions {
+  /** started by HR itself: Figbloom is asked not to show a sign-in page (prompt=none), and a failure goes to /login */
+  auto?: boolean;
+  /** the page to open once signed in (checked again when used) */
+  returnTo?: string | null;
+}
+
 /** Off to Figbloom's sign-in page. next: a path to open afterwards. Throws when the pool isn't set up here. */
-export async function startFigbloomSignIn(pool: FigbloomPool, next?: string | null): Promise<void> {
+export async function startFigbloomSignIn(pool: FigbloomPool, next?: string | null, options: StartOptions = {}): Promise<void> {
   const c = config(pool);
   if (!c) throw new Error("Figbloom sign-in isn't set up on this site yet. Please contact Figbloom support.");
   const verifier = randomString(48); // 64 characters
   const state = randomString(24);
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ pool, state, verifier, next: next ?? null }));
+  const auto = options.auto === true;
+  sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ pool, state, verifier, next: next ?? null, auto, returnTo: options.returnTo ?? null }));
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: c.clientId,
@@ -60,6 +69,8 @@ export async function startFigbloomSignIn(pool: FigbloomPool, next?: string | nu
     state,
     code_challenge: challenge,
     code_challenge_method: 'S256',
+    // a live Figbloom session signs in silently; without one, back here with error=login_required (no page shown)
+    ...(auto ? { prompt: 'none' } : {}),
   });
   window.location.assign(`${c.domain}/oauth2/authorize?${params}`);
 }
@@ -70,27 +81,32 @@ export interface FigbloomReturn {
   codeVerifier: string;
   redirectUri: string;
   next: string | null;
+  /** started by HR itself (lib/figbloomAutoSignIn.ts) */
+  auto: boolean;
+  /** the page to open once signed in, as saved (checked again when used) */
+  returnTo: string | null;
 }
 
 /** What came back to the callback page, checked against what was sent; single use. */
-export function readFigbloomReturn(pool: FigbloomPool, query: URLSearchParams): FigbloomReturn | { error: string } {
-  let saved: { pool?: string; state?: string; verifier?: string; next?: string | null } | null = null;
+export function readFigbloomReturn(pool: FigbloomPool, query: URLSearchParams): FigbloomReturn | { error: string; auto: boolean } {
+  let saved: { pool?: string; state?: string; verifier?: string; next?: string | null; auto?: boolean; returnTo?: string | null } | null = null;
   try {
     saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
     sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     saved = null;
   }
+  const auto = saved?.auto === true && saved.pool === pool;
   const cognitoError = query.get('error');
   if (cognitoError) {
-    return { error: cognitoError === 'access_denied' ? 'Sign-in was cancelled.' : "Figbloom couldn't sign you in. Please try again." };
+    return { auto, error: cognitoError === 'access_denied' ? 'Sign-in was cancelled.' : "Figbloom couldn't sign you in. Please try again." };
   }
   const code = query.get('code');
   const c = config(pool);
   if (!code || !c || !saved?.verifier || saved.pool !== pool || !saved.state || saved.state !== query.get('state')) {
-    return { error: 'This sign-in link has expired. Please sign in again.' };
+    return { auto, error: 'This sign-in link has expired. Please sign in again.' };
   }
-  return { pool, code, codeVerifier: saved.verifier, redirectUri: c.redirectUri, next: saved.next ?? null };
+  return { pool, code, codeVerifier: saved.verifier, redirectUri: c.redirectUri, next: saved.next ?? null, auto, returnTo: saved.returnTo ?? null };
 }
 
 /** The API's half: the code for a one-time sign-in token, or an Error with the API's message and code. */
