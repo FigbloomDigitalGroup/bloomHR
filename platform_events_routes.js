@@ -423,7 +423,12 @@ export function createPlatformEventsRouter({ store = supabaseStore(), platform =
   return router;
 }
 
-/** Whether a failed send is worth trying again: the platform's refusals are final, except "not yet" kinds. */
+/**
+ * Whether a failed send is worth trying again: the platform's refusals are final (a 403 too: one that reaches here is
+ * the platform's own decision about this event, e.g. "This client sends hr.* events"; the event is marked failed with
+ * it), except the "not yet" kinds. A token or gateway refusal never reaches here as a 403: platform_client.js turns it
+ * into a 502, which is tried again.
+ */
 export const retryable = (err) =>
   !(err instanceof PlatformError) || !(err.status >= 400 && err.status < 500) || [404, 408, 425, 429].includes(err.status);
 
