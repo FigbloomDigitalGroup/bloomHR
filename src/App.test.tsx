@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 // Which app an address gets: the console's own addresses get the console, every other one the company app as before.
 
-const state = vi.hoisted(() => ({ console: false, start: vi.fn(() => Promise.resolve()) }));
+const state = vi.hoisted(() => ({ console: false, start: vi.fn((..._args: unknown[]) => Promise.resolve()) }));
 vi.mock('./lib/console', () => ({ isConsoleHost: () => state.console }));
 vi.mock('./lib/supabase', () => ({
   supabase: {
@@ -97,6 +97,33 @@ describe('sign-in without a click (src/lib/figbloomAutoSignIn.ts)', () => {
     renderAt(`/payroll?figbloom_company=${COMPANY}`);
     expect(await screen.findByText('Company app sign-in')).toBeTruthy();
     expect(state.start).not.toHaveBeenCalled();
+  });
+  it('restored from the back/forward cache with the loader up (Back from Figbloom): the sign-in page, no new try', async () => {
+    vi.stubEnv('VITE_FIGBLOOM_BAR', 'on');
+    renderAt(`/payroll?figbloom_company=${COMPANY}`);
+    await vi.waitFor(() => expect(state.start).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Company app sign-in')).toBeNull();
+    const restored = Object.assign(new Event('pageshow'), { persisted: true });
+    window.dispatchEvent(restored);
+    expect(await screen.findByText('Company app sign-in')).toBeTruthy();
+    expect(state.start).toHaveBeenCalledTimes(1);
+  });
+  it('a page shown normally (not from the cache) changes nothing', async () => {
+    vi.stubEnv('VITE_FIGBLOOM_BAR', 'on');
+    renderAt(`/payroll?figbloom_company=${COMPANY}`);
+    await vi.waitFor(() => expect(state.start).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText('Company app sign-in')).toBeNull();
+  });
+  it('when the sign-in cannot start: logged (the message only) and the sign-in page', async () => {
+    vi.stubEnv('VITE_FIGBLOOM_BAR', 'on');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    state.start.mockImplementationOnce(() => Promise.reject(new Error("Figbloom sign-in isn't set up on this site yet.")));
+    renderAt(`/payroll?figbloom_company=${COMPANY}`);
+    expect(await screen.findByText('Company app sign-in')).toBeTruthy();
+    expect(error).toHaveBeenCalledWith('[figbloom-auto-sign-in] could not start:', "Figbloom sign-in isn't set up on this site yet.");
+    error.mockRestore();
   });
   it('the console: untouched, even with the flag', async () => {
     vi.stubEnv('VITE_FIGBLOOM_BAR', 'on');

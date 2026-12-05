@@ -4,7 +4,7 @@ import AuthShell, { authLinkClass } from '../components/Company/AuthShell';
 import { LoaderBlock } from '../components/UI/FigbloomLoader';
 import { exchangeFigbloomCode, readFigbloomReturn, startFigbloomSignIn, type FigbloomPool } from '../lib/figbloomSignIn';
 import { checkCanSignIn } from '../lib/signInChecks';
-import { clearAutoAttempt, keepReturnPath } from '../lib/figbloomAutoSignIn';
+import { clearAutoAttempt, clearReturnPath, keepReturnPath } from '../lib/figbloomAutoSignIn';
 
 // Pages a sign-in may come back to (an invitation, creating a company), never another site
 const NEXT_PAGES = /^\/(join|create-company)(\?[^#]*)?$/;
@@ -44,6 +44,8 @@ export default function FigbloomCallback({ pool, onLoginSuccess }: Props) {
     const signIn = async () => {
       if ('error' in back) throw new Error(back.error);
       const { tokenHash } = await exchangeFigbloomCode(back);
+      // kept before the session exists: verifying fires SIGNED_IN, and whatever lands the person next must find it
+      if (back.auto) keepReturnPath(back.returnTo);
       const { data, error: otpError } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' });
       if (otpError || !data.user) throw new Error('Sign-in failed. Please try again.');
       if (pool === 'staff') {
@@ -59,14 +61,15 @@ export default function FigbloomCallback({ pool, onLoginSuccess }: Props) {
       }
       const check = await checkCanSignIn(data.user.id, data.user.email ?? '');
       if (!check.ok) throw new Error(check.message);
-      if (back.auto) {
-        // signed in: the page they asked for opens next (App's landing step), and a later arrival may try again
-        keepReturnPath(back.returnTo);
-        clearAutoAttempt();
-      }
+      // signed in: a later arrival may try by itself again; the kept page opens at the next step (landing, or after
+      // the two-step code)
+      if (back.auto) clearAutoAttempt();
       onLoginSuccess(check.userData);
     };
-    signIn().catch((err: unknown) => setError(err instanceof Error ? err.message : 'Sign-in failed. Please try again.'));
+    signIn().catch((err: unknown) => {
+      clearReturnPath();
+      setError(err instanceof Error ? err.message : 'Sign-in failed. Please try again.');
+    });
   }, [pool, onLoginSuccess]);
 
   const again = () => {

@@ -24,6 +24,7 @@ vi.mock('../lib/supabase', () => ({ supabase: { auth: { verifyOtp: mocks.verifyO
 vi.mock('../lib/signInChecks', () => ({ checkCanSignIn: mocks.check }));
 
 import FigbloomCallback from './FigbloomCallback';
+import { takeReturnPath } from '../lib/figbloomAutoSignIn';
 
 const realLocation = window.location;
 beforeEach(() => {
@@ -59,8 +60,31 @@ describe('after a sign-in HR started by itself', () => {
     const onLoginSuccess = vi.fn();
     render(<FigbloomCallback pool="customers" onLoginSuccess={onLoginSuccess} />);
     await waitFor(() => expect(onLoginSuccess).toHaveBeenCalledWith({ role: 'ADMIN' }));
-    expect(sessionStorage.getItem('hr:figbloom-return')).toBe('/payroll?figbloom_company=c1');
     expect(sessionStorage.getItem('hr:figbloom-auto-sign-in')).toBeNull();
+    expect(takeReturnPath()).toBe('/payroll?figbloom_company=c1');
+  });
+  it('the page is kept BEFORE the session exists (verifying fires SIGNED_IN, which may land the person at once)', async () => {
+    mocks.read.mockReturnValue({ pool: 'customers', code: 'c', codeVerifier: 'v', redirectUri: 'r', next: null, auto: true, returnTo: '/leave' });
+    mocks.exchange.mockResolvedValue({ tokenHash: 'h', firstSignIn: false });
+    let keptWhenVerifying: string | null = 'not called';
+    mocks.verifyOtp.mockImplementation(async () => {
+      keptWhenVerifying = takeReturnPath();
+      return { data: { user: { id: 'u1', email: 'mike@example.com' } }, error: null };
+    });
+    mocks.check.mockResolvedValue({ ok: true, userData: { role: 'ADMIN' } });
+    const onLoginSuccess = vi.fn();
+    render(<FigbloomCallback pool="customers" onLoginSuccess={onLoginSuccess} />);
+    await waitFor(() => expect(onLoginSuccess).toHaveBeenCalled());
+    expect(keptWhenVerifying).toBe('/leave');
+  });
+  it('a sign-in that fails its checks forgets the page', async () => {
+    mocks.read.mockReturnValue({ pool: 'customers', code: 'c', codeVerifier: 'v', redirectUri: 'r', next: null, auto: true, returnTo: '/leave' });
+    mocks.exchange.mockResolvedValue({ tokenHash: 'h', firstSignIn: false });
+    mocks.verifyOtp.mockResolvedValue({ data: { user: { id: 'u1', email: 'mike@example.com' } }, error: null });
+    mocks.check.mockResolvedValue({ ok: false, message: 'Your account is suspended.' });
+    render(<FigbloomCallback pool="customers" onLoginSuccess={vi.fn()} />);
+    expect(await screen.findByText('Your account is suspended.')).toBeTruthy();
+    expect(sessionStorage.getItem('hr:figbloom-return')).toBeNull();
   });
   it('a return page off this site is dropped', async () => {
     mocks.read.mockReturnValue({ pool: 'customers', code: 'c', codeVerifier: 'v', redirectUri: 'r', next: null, auto: true, returnTo: 'https://evil.example/' });

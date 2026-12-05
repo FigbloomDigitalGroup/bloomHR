@@ -1,4 +1,4 @@
-import { takeReturnPath } from '../lib/figbloomAutoSignIn';
+import { clearReturnPath, takeReturnPath } from '../lib/figbloomAutoSignIn';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
@@ -49,6 +49,7 @@ export default function MFAVerification() {
 
   const backToLogin = useCallback(async () => {
     clearMfaFlags();
+    clearReturnPath();
     sessionStorage.removeItem('mfaCompleted');
     await supabase.auth.signOut();
     navigate('/login', { replace: true });

@@ -4,8 +4,8 @@
 // VITE_FIGBLOOM_SIGN_IN.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  AUTO_COOLDOWN_MS, autoSignInEnabled, autoSignInReturn, clearAutoAttempt, keepReturnPath, noteAutoAttempt, safeReturnPath,
-  takeReturnPath,
+  AUTO_COOLDOWN_MS, RETURN_TTL_MS, autoSignInEnabled, autoSignInReturn, clearAutoAttempt, clearReturnPath, keepReturnPath,
+  noteAutoAttempt, safeReturnPath, signedInLandsOnItsOwn, takeReturnPath,
 } from './figbloomAutoSignIn';
 
 const ORIGIN = 'https://hr.figbloom.org';
@@ -78,6 +78,22 @@ describe('the page to come back to', () => {
     expect(takeReturnPath()).toBeNull();
     sessionStorage.setItem('hr:figbloom-return', 'https://evil.example/');
     expect(takeReturnPath()).toBeNull();
+    sessionStorage.setItem('hr:figbloom-return', JSON.stringify({ path: 'https://evil.example/', at: Date.now() }));
+    expect(takeReturnPath()).toBeNull();
+  });
+  it('only for the sign-in it was kept for: too old is ignored, a sign-out clears it', () => {
+    keepReturnPath('/payroll', sessionStorage, NOW);
+    expect(takeReturnPath(sessionStorage, NOW + RETURN_TTL_MS + 1)).toBeNull();
+    keepReturnPath('/payroll', sessionStorage, NOW);
+    expect(takeReturnPath(sessionStorage, NOW + 1000)).toBe('/payroll');
+    keepReturnPath('/payroll');
+    clearReturnPath();
+    expect(takeReturnPath()).toBeNull();
+  });
+  it("App's own SIGNED_IN handling leaves the landing to /auth/figbloom only", () => {
+    expect(signedInLandsOnItsOwn('/auth/figbloom')).toBe(true);
+    expect(signedInLandsOnItsOwn('/login')).toBe(false);
+    expect(signedInLandsOnItsOwn('/auth/staff/callback')).toBe(false);
   });
 });
 

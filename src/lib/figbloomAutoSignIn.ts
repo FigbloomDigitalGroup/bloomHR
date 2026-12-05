@@ -16,13 +16,20 @@
 //     and shows its sign-in page.)
 //   - Never a loop: one automatic try per tab per AUTO_COOLDOWN_MS. A failed or cancelled try lands on /login, and the
 //     tab doesn't try by itself again for that long (sessionStorage).
-//   - The page to come back to is a path on this site only (safeReturnPath()); anything else is dropped.
+//   - The page to come back to is a path on this site only (safeReturnPath()); anything else is dropped. It is kept for
+//     the sign-in it was made for only: cleared on every sign-out and ignored after RETURN_TTL_MS, so a later sign-in in
+//     the same tab is never sent to someone else's page.
+//   - The return page is kept before the Figbloom code is turned into a session (FigbloomCallback), and App doesn't
+//     run its own landing step for the sign-in that /auth/figbloom makes (signedInLandsOnItsOwn()): the callback's
+//     usual next step (two-step code, then landing) opens it, once.
 //   - Only the company app's customers sign-in: the console (its own host, the staff pool) never starts this.
 import { figbloomBarEnabled } from './figbloomBar';
 import { figbloomSignInEnabled } from './figbloomSignIn';
 
 export const AUTO_FLAG = 'figbloom_company';
 export const AUTO_COOLDOWN_MS = 10 * 60 * 1000;
+// a kept return page older than this is ignored (the sign-in it was for is long over)
+export const RETURN_TTL_MS = 15 * 60 * 1000;
 const ATTEMPT_KEY = 'hr:figbloom-auto-sign-in';
 const RETURN_KEY = 'hr:figbloom-return';
 
@@ -80,16 +87,32 @@ export const noteAutoAttempt = (storage: Storage = sessionStorage, now = Date.no
 /** After a sign-in that worked: the next arrival without a session may try by itself again. */
 export const clearAutoAttempt = (storage: Storage = sessionStorage) => storage.removeItem(ATTEMPT_KEY);
 
-/** Keeps the page to open once signed in (checked again when read). */
-export function keepReturnPath(path: string | null, storage: Storage = sessionStorage) {
+/** Keeps the page to open once signed in (checked again when read), with when it was kept. */
+export function keepReturnPath(path: string | null, storage: Storage = sessionStorage, now = Date.now()) {
   const safe = safeReturnPath(path);
-  if (safe) storage.setItem(RETURN_KEY, safe);
+  if (safe) storage.setItem(RETURN_KEY, JSON.stringify({ path: safe, at: now }));
   else storage.removeItem(RETURN_KEY);
 }
 
-/** The page to open now that the person is signed in, once; null when there is none. */
-export function takeReturnPath(storage: Storage = sessionStorage): string | null {
+/** Forgets the kept page (every sign-out, a sign-in that failed). */
+export const clearReturnPath = (storage: Storage = sessionStorage) => storage.removeItem(RETURN_KEY);
+
+/** The page to open now that the person is signed in, once; null when there is none, or it is too old. */
+export function takeReturnPath(storage: Storage = sessionStorage, now = Date.now()): string | null {
   const raw = storage.getItem(RETURN_KEY);
   storage.removeItem(RETURN_KEY);
-  return safeReturnPath(raw);
+  let kept: { path?: unknown; at?: unknown } | null = null;
+  try {
+    kept = JSON.parse(raw || 'null');
+  } catch {
+    kept = null;
+  }
+  if (!kept || typeof kept.at !== 'number' || now - kept.at > RETURN_TTL_MS || now < kept.at) return null;
+  return safeReturnPath(kept.path);
 }
+
+/**
+ * Whether the app's own SIGNED_IN handling should leave the landing to the page that signed the person in: the
+ * Figbloom callback runs the usual next step itself (checks, two-step code, landing) once the session exists.
+ */
+export const signedInLandsOnItsOwn = (pathname: string): boolean => pathname === '/auth/figbloom';
