@@ -54,6 +54,16 @@ class HttpError extends Error {
 // Supabase Auth ban durations for each account status.
 const banDuration = (status) => (status === "ACTIVE" ? "none" : status === "SUSPENDED" ? "876000h" : "permanent");
 
+// Tells the Figbloom platform who is in the company (platform_members.js, ERP/PORTAL_CONTRACT.md 4.2), when
+// PLATFORM_MEMBERS_ENABLED is on. Never waited for, and it never fails the action: a failure is logged there.
+const reportingMembers = () => /^(1|true|yes|on)$/i.test(String(process.env.PLATFORM_MEMBERS_ENABLED || "").trim());
+function reportToPlatform(args) {
+  if (!reportingMembers()) return;
+  import("./platform_members.js")
+    .then((m) => m.reportMember(args))
+    .catch((err) => console.error("[platform/members]", err?.message || err));
+}
+
 // Verifies the bearer token and loads the caller's role and tenant from user_profiles.
 // user_metadata is user-editable, so it is never trusted for authorization. Every query below
 // runs with the service-role key (no RLS), so tenant isolation is enforced here, in code: each
@@ -432,6 +442,7 @@ router.post(
         throw accountErr;
       }
     }
+    reportToPlatform({ tenantId: caller.tenantId, userId: data.user.id });
     res.status(201).json({
       ...(figbloomAccount ? { figbloom: figbloomAccount } : {}),
       user: toUserView(data.user, { role, account_status, company_role_id: requested.companyRoleId, role_name: requested.custom?.name }),
@@ -513,6 +524,7 @@ router.patch(
     const { data, error } = await admin.auth.admin.updateUserById(id, update);
     if (error) throw new HttpError(error.status === 422 ? 409 : 400, error.message);
     await syncProfile(id, nextRole, nextStatus, caller.tenantId, requested ? requested.companyRoleId : undefined);
+    reportToPlatform({ tenantId: caller.tenantId, userId: id });
     res.json({
       user: toUserView(data.user, {
         role: nextRole,
@@ -530,6 +542,8 @@ router.delete(
   guard(["role-permissions"], async (req, res, caller) => {
     if (req.params.id === caller.id) throw new HttpError(400, "You cannot delete your own account");
     await loadTenantProfile(req.params.id, caller);
+    // their Figbloom account, read first: deleting the login below also deletes its link (only when reporting is on)
+    const sub = reportingMembers() ? await import("./platform_members.js").then((m) => m.subBeforeRemoval(req.params.id), () => null) : null;
     // Leave this company; the login itself goes only when it belongs to no other company.
     const { error: leaveError } = await admin.from("memberships").delete().eq("user_id", req.params.id).eq("tenant_id", caller.tenantId);
     if (leaveError) throw leaveError;
@@ -540,6 +554,7 @@ router.delete(
       if (error) throw new HttpError(error.status === 404 ? 404 : 400, error.message);
       await admin.from("user_profiles").delete().eq("user_id", req.params.id);
     }
+    if (sub) reportToPlatform({ tenantId: caller.tenantId, userId: req.params.id, sub });
     res.json({ ok: true });
   })
 );

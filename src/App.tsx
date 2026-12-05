@@ -30,6 +30,8 @@ import { loadStaySignedIn } from './lib/mfaApi';
 import { isHiddenModule } from './lib/hiddenModules';
 import { usesStaffPortal } from './lib/routeModules';
 import { isConsoleHost } from './lib/console';
+import FigbloomBar from './components/Layout/FigbloomBar';
+import { figbloomBarEnabled, syncPrerenderCookie } from './lib/figbloomBar';
 
 // Route-level code splitting: each page is fetched when first visited.
 const AdminVideoUpload = lazy(() => import('./components/training/Training'));
@@ -618,6 +620,26 @@ function WorkspaceApp() {
     }
   }, [navigate, clearAllTimers]);
 
+  // The Figbloom bar's Sign out (VITE_FIGBLOOM_BAR, src/lib/figbloomBar.ts): HR's own session ends here, then the
+  // portal's sign-out ends the Figbloom session and comes back to /login
+  const handleBarSignOut = useCallback(async (then: string) => {
+    clearAllTimers();
+    sessionStorage.removeItem('isMFAProcess');
+    sessionStorage.removeItem('mfaCompleted');
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (error) {
+      console.error('Logout error:', error);
+    }
+    localStorage.removeItem('selectedTown');
+    window.location.assign(then);
+  }, [clearAllTimers]);
+
+  // the prerender cookie follows the bar's switch (deleted when it is off), so HR's pages answer as before when off
+  useEffect(() => {
+    syncPrerenderCookie(figbloomBarEnabled());
+  }, []);
+
   const handleLoginSuccess = useCallback(async (userData: any) => {
     const { town, role } = userData;
     if (town && role !== 'HR') {
@@ -1071,6 +1093,7 @@ function WorkspaceApp() {
                   </CompanyGate></CompanyStatusGate>
                 ) : (
                   <CompanyStatusGate userId={session.user.id}><CompanyGate userId={session.user.id}>
+                  {figbloomBarEnabled() && <FigbloomBar email={user.email} onSignOut={handleBarSignOut} />}
                   <div className="flex flex-col min-h-screen bg-page">
                     <div className="relative flex flex-1 min-h-0 w-full overflow-x-hidden">
                       <Sidebar

@@ -602,3 +602,11 @@ html[data-a11y-reduce-motion] .lp-step[data-lit='off'] .lp-step-body, html[data-
 html[data-a11y-reduce-motion] .lp-step[data-lit='off'] .lp-wipe { clip-path: none !important; }
 html[data-a11y-reduce-motion] .lp-step[data-lit='off'] .lp-tick { transform: none !important; background-color: rgb(var(--brand)) !important; color: #fff !important; box-shadow: none !important; }
 html[data-a11y-reduce-motion] .lp-reach-down[data-next='off'] { transform: none !important; }
+
+/* The Figbloom bar (src/components/Layout/FigbloomBar.tsx, ERP/PORTAL_CONTRACT.md 5.3): 48 pixels across the top, kept
+   from the first paint, above HR's sidebar and header. Only while the bar is on (the class is set by the component), so
+   with VITE_FIGBLOOM_BAR off nothing here applies. */
+html.figbloom-bar-on { --figbloom-bar-height: 48px; }
+html.figbloom-bar-on body { padding-top: var(--figbloom-bar-height); }
+html.figbloom-bar-on #app-sidebar { top: var(--figbloom-bar-height); height: calc(var(--screen-dvh) - var(--figbloom-bar-height)); }
+figbloom-bar.hr-figbloom-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 60; display: block; height: var(--figbloom-bar-height, 48px); }

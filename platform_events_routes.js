@@ -12,6 +12,12 @@
 //   platform.module.enabled (module hr)   the customer's HR company (platform_enable_hr()), its admins invited, then
 //                                         PUT /tenants/{id}/links/hr. A repeat re-links and re-sends nothing. The
 //                                         product it came from (enabledSource()) picks its leave chain.
+//                                         With PLATFORM_SETUP_FROM_PROFILE on (ERP/PORTAL_CONTRACT.md 11.3): through
+//                                         platform_setup_hr() instead, which also fills the company in from the
+//                                         event's profile and branches (never over what the company already has),
+//                                         and takes source "portal" / "signup" (setupSource()). With
+//                                         PLATFORM_MEMBERS_ENABLED on, everyone already in the company is reported
+//                                         to the platform after the link (platform_members.js).
 //   <product>.staff.created / .updated    the person's draft employee (platform_upsert_staff()), for each product in
 //                                         STAFF_SOURCES: schools (Figbloom Schools), fleet (Figbloom Fleet,
 //                                         ERP/FLEET_HR_CONTRACT.md), property (Figbloom Property: property managers
@@ -33,6 +39,9 @@
 //                                  the "hr" service client (scope platform/tenants.write); with PLATFORM_API_URL and
 //                                  PLATFORM_TOKEN_URL, as the console's
 //   PLATFORM_OUTBOX_CRON_SECRET    what pg_cron sends in x-cron-secret (Vault platform_outbox_cron_secret)
+//   PLATFORM_SETUP_FROM_PROFILE    "on" to set a company up from the platform's profile (needs the database change
+//                                  20261205100000_platform_hr_setup_from_profile.sql); otherwise as before
+//   PLATFORM_MEMBERS_ENABLED       "on" to report who is in each linked company (platform_members.js)
 // People are never matched by email: only by the other product's id for them (external_people).
 import express from "express";
 import crypto from "node:crypto";
@@ -58,6 +67,8 @@ const STAFF_EVENTS = new Set(STAFF_SOURCES.flatMap((p) => [`${p}.staff.created`,
 
 const on = (value) => /^(1|true|yes|on)$/i.test(String(value || "").trim());
 export const eventsEnabled = () => on(process.env.PLATFORM_EVENTS_ENABLED);
+export const setupFromProfileEnabled = (env = process.env) => on(env.PLATFORM_SETUP_FROM_PROFILE);
+const membersOn = (env = process.env) => on(env.PLATFORM_MEMBERS_ENABLED);
 
 // ---- HR's own client on the platform: the "hr" service client
 export const hrClient = createPlatformClient({
@@ -168,6 +179,13 @@ export function supabaseStore(db = admin) {
     },
     enableHr: async ({ platformTenantId, name, slug, admins, source = "schools" }) =>
       one(await rpc("platform_enable_hr", { p_platform_tenant: platformTenantId, p_name: name, p_slug: slug, p_admins: admins, p_source: source })),
+    setupHr: async ({ platformTenantId, name, slug, admins, source = "schools", profile = null, branches = null }) =>
+      one(
+        await rpc("platform_setup_hr", {
+          p_platform_tenant: platformTenantId, p_name: name, p_slug: slug, p_admins: admins, p_source: source,
+          p_profile: profile, p_branches: branches,
+        })
+      ),
     upsertStaff: async ({ platformTenantId, source = "schools", person, first, middle, last, phone, email, jobTitle }) =>
       one(
         await rpc("platform_upsert_staff", {
@@ -209,11 +227,36 @@ export function enabledSource(data) {
   return "schools";
 }
 
+// where a switch-on came from that is no product whose people HR maps (ERP/PORTAL_CONTRACT.md 6 and 11.4)
+export const STANDALONE_SOURCES = ["portal", "signup"];
+
+/**
+ * Which product a platform.module.enabled is for, when HR sets the company up from the profile: as enabledSource(),
+ * except that a customer's own request on erp.figbloom.org ("portal") or a self sign-up ("signup") with no product's
+ * people named is that, not a guess of "schools".
+ */
+export function setupSource(data) {
+  const guess = enabledSource(data);
+  if (guess !== "schools" || ["source", "product", "source_module"].some((k) => data?.[k] === "schools")) return guess;
+  return STANDALONE_SOURCES.includes(data?.source) ? data.source : guess;
+}
+
+const objectOrNull = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null);
+
+/** Reports everyone already in an HR company to the platform (platform_members.js); throws when it may work later. */
+async function reportCompanyMembers(company) {
+  const m = await import("./platform_members.js");
+  const store = m.supabaseMemberStore();
+  const found = await store.company(company.tenant_id);
+  if (!found) return null;
+  return m.sendPlan(hrClient, found, await m.planCompany(store, found), { stopOnUnavailable: true });
+}
+
 /**
  * Applies one event. Resolves a short description of what was done (kept with the receipt), or throws an EventError
  * (a refusal or "try later") or any other error (500: tried again).
  */
-export async function applyEvent(event, { store, platform, timeoutMs }) {
+export async function applyEvent(event, { store, platform, timeoutMs, env = process.env, reportMembers = reportCompanyMembers }) {
   const type = event.type;
   if (type !== "platform.module.enabled" && !STAFF_EVENTS.has(type)) return "ignored";
   if (type === "platform.module.enabled" && event.data?.module !== "hr") return "ignored (another module)";
@@ -223,26 +266,38 @@ export async function applyEvent(event, { store, platform, timeoutMs }) {
   const data = event.data && typeof event.data === "object" ? event.data : {};
 
   if (type === "platform.module.enabled") {
-    const name = typeof data.tenant?.name === "string" ? data.tenant.name.trim() : "";
+    const fromProfile = setupFromProfileEnabled(env);
+    const profile = fromProfile ? objectOrNull(data.profile) : null;
+    const tenantName = typeof data.tenant?.name === "string" ? data.tenant.name.trim() : "";
+    const name = tenantName || (typeof profile?.legal_name === "string" ? profile.legal_name.trim() : "");
     if (name.length < 2) throw bad("data.tenant.name is missing");
     const admins = (Array.isArray(data.admins) ? data.admins : [])
       .map((a) => (typeof a?.email === "string" ? { email: a.email.trim().toLowerCase() } : null))
       .filter((a) => a && EMAIL_RE.test(a.email));
-    const company = await store.enableHr({
-      platformTenantId,
-      name,
-      slug: typeof data.tenant?.slug === "string" ? data.tenant.slug : null,
-      admins,
-      source: enabledSource(data),
-    });
-    if (!company?.tenant_id) throw new Error("platform_enable_hr returned no company");
+    const slug = typeof data.tenant?.slug === "string" ? data.tenant.slug : null;
+    const company = fromProfile
+      ? await store.setupHr({
+          platformTenantId, name, slug, admins, source: setupSource(data), profile,
+          branches: Array.isArray(data.branches) ? data.branches : null,
+        })
+      : await store.enableHr({ platformTenantId, name, slug, admins, source: enabledSource(data) });
+    if (!company?.tenant_id) throw new Error(`${fromProfile ? "platform_setup_hr" : "platform_enable_hr"} returned no company`);
     // the platform records which HR company this school is; a repeat links again (the same values)
     await platform.call("PUT", `/tenants/${encodeURIComponent(platformTenantId)}/links/hr`,
       { local_tenant_id: company.tenant_id, local_slug: company.slug }, timeoutMs);
-    console.log(TAG, "module.enabled", platformTenantId, company.created ? "created" : "found", company.tenant_id, "invited", company.invited ?? 0);
+    // everyone already in the company (a company found again; a new one has nobody until the admins accept)
+    const members = membersOn(env) ? await reportMembers(company) : null;
+    const filled = company.profile?.filled?.length ?? 0;
+    console.log(TAG, "module.enabled", platformTenantId, company.created ? "created" : "found", company.tenant_id, "invited", company.invited ?? 0,
+      ...(fromProfile ? ["profile filled", filled, "branches added", company.profile?.branches_added ?? 0] : []),
+      ...(members ? ["members sent", members.sent, "skipped", members.skipped] : []));
+    const extra = [
+      ...(fromProfile ? [`profile: ${filled} field(s) filled, ${company.profile?.branches_added ?? 0} branch(es) added`] : []),
+      ...(members ? [`members: ${members.sent} sent, ${members.skipped} skipped`] : []),
+    ].map((x) => `, ${x}`).join("");
     return company.created
-      ? `company ${company.tenant_id} created, ${company.invited ?? 0} admin(s) invited, linked`
-      : `company ${company.tenant_id} already there, linked again`;
+      ? `company ${company.tenant_id} created, ${company.invited ?? 0} admin(s) invited, linked${extra}`
+      : `company ${company.tenant_id} already there, linked again${extra}`;
   }
 
   // <product>.staff.*: the product is the type's first part (the platform only relays a product's own types)
@@ -275,7 +330,7 @@ const refuse = (res, status, code, message) => reply(res, status, { error: { cod
 /**
  * POST / (mounted at /api/platform/events, with the raw body). store and platform are for tests.
  */
-export function createPlatformEventsRouter({ store = supabaseStore(), platform = hrClient, now = () => Date.now(), timeoutMs = SEND_TIMEOUT_MS } = {}) {
+export function createPlatformEventsRouter({ store = supabaseStore(), platform = hrClient, now = () => Date.now(), timeoutMs = SEND_TIMEOUT_MS, reportMembers = reportCompanyMembers } = {}) {
   const router = express.Router();
   router.use(express.raw({ type: () => true, limit: "1mb" }));
 
@@ -314,7 +369,7 @@ export function createPlatformEventsRouter({ store = supabaseStore(), platform =
       const seen = await store.getReceipt(delivery);
       if (seen) return reply(res, 200, { ok: true, duplicate: true, result: seen.result });
 
-      const result = await applyEvent(event, { store, platform, timeoutMs });
+      const result = await applyEvent(event, { store, platform, timeoutMs, reportMembers });
       await store.saveReceipt({
         delivery_id: delivery,
         event_type: event.type,
