@@ -6,6 +6,8 @@
 //   ... --apply                                                                            registers the clean ones
 //   ... --link <HR company id>=<platform tenant id> --apply                               links one to an existing
 //                                                                                          platform company instead
+//   ... --only <HR company id> [--only <id>]... --apply                                   registers only the clean
+//                                                                                          ones named (others are left)
 //
 // For each HR company with no platform tenant:
 //   NEEDS DECISION   it looks like a company the platform already has: the same KRA PIN, or the same name (ignoring
@@ -48,7 +50,7 @@ export const INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001";
 export const isInternal = (c) => c.id === INTERNAL_TENANT || String(c.plan ?? "").toLowerCase() === "internal";
 
 export function parseArgs(argv) {
-  const args = { apply: false, links: [], help: false, error: null };
+  const args = { apply: false, links: [], only: [], help: false, error: null };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--apply") args.apply = true;
@@ -58,6 +60,11 @@ export function parseArgs(argv) {
       i += 1;
       if (extra !== undefined || !UUID_RE.test(hr ?? "") || !UUID_RE.test(platform ?? "")) args.error = "--link needs <HR company id>=<platform tenant id> (two UUIDs)";
       else args.links.push({ hr: hr.toLowerCase(), platform: platform.toLowerCase() });
+    } else if (a === "--only") {
+      const id = String(argv[i + 1] ?? "");
+      i += 1;
+      if (!UUID_RE.test(id)) args.error = "--only needs an HR company id (a UUID)";
+      else args.only.push(id.toLowerCase());
     } else args.error = `unknown option ${a}`;
   }
   return args;
@@ -144,8 +151,8 @@ const describe = (err) => `${err?.status ?? ""} ${err?.code ?? ""} ${err?.messag
  * The whole run. store: { companies(), setPlatformTenant(id, platformTenantId) }; members: platform_members.js;
  * memberStore: its store. Resolves the totals.
  */
-export async function run({ apply, links = [], store, platform, members, memberStore, log = console.log }) {
-  const totals = { unlinked: 0, clean: 0, needs_decision: 0, skipped: 0, registered: 0, linked: 0, waiting_for_console: 0, failed: 0 };
+export async function run({ apply, links = [], only = [], store, platform, members, memberStore, log = console.log }) {
+  const totals = { unlinked: 0, clean: 0, needs_decision: 0, skipped: 0, left: 0, registered: 0, linked: 0, waiting_for_console: 0, failed: 0 };
   const companies = (await store.companies()).filter((c) => !isInternal(c));
   const byId = new Map(companies.map((c) => [c.id, c]));
   const known = await knownPlatformCompanies(companies, platform, log);
@@ -155,6 +162,9 @@ export async function run({ apply, links = [], store, platform, members, memberS
   log("Compared with the companies HR is linked to and with each other: a product can't search the platform's other companies, so one another product registered without HR can't be seen here.");
 
   const linking = new Set(links.map((l) => l.hr));
+  // --only: register just the clean companies named; every other clean one is left as it is (listed, not sent)
+  const chosen = new Set(only);
+  for (const id of chosen) if (!sorted.some((s) => s.company.id === id)) log(`--only ${id}: not an HR company waiting to be registered; nothing to do`);
   for (const s of sorted) {
     totals[s.state] += 1;
     const c = s.company;
@@ -169,6 +179,11 @@ export async function run({ apply, links = [], store, platform, members, memberS
     }
     if (linking.has(c.id)) {
       log(`clean           ${c.id} "${c.name}" (${c.status}): --link given, linked instead of registered`);
+      continue;
+    }
+    if (chosen.size && !chosen.has(c.id)) {
+      totals.left += 1;
+      log(`clean           ${c.id} "${c.name}" (${c.status}): not in --only, left`);
       continue;
     }
     if (!ORG_STATUSES.includes(c.status)) {
@@ -230,7 +245,7 @@ export async function run({ apply, links = [], store, platform, members, memberS
     }
   }
 
-  log(`Done: ${totals.clean} clean, ${totals.needs_decision} need a decision, ${totals.skipped} skipped; registered ${totals.registered}, linked ${totals.linked}, waiting for the console ${totals.waiting_for_console}, failed ${totals.failed}`);
+  log(`Done: ${totals.clean} clean, ${totals.needs_decision} need a decision, ${totals.skipped} skipped, ${totals.left} left (--only); registered ${totals.registered}, linked ${totals.linked}, waiting for the console ${totals.waiting_for_console}, failed ${totals.failed}`);
   return totals;
 }
 
@@ -262,7 +277,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || args.error) {
     if (args.error) console.error(args.error);
-    console.log("Usage: node scripts/register-hr-companies-on-platform.mjs [--link <HR company id>=<platform tenant id>]... [--apply]");
+    console.log("Usage: node scripts/register-hr-companies-on-platform.mjs [--link <HR company id>=<platform tenant id>]... [--only <HR company id>]... [--apply]");
     process.exit(args.error ? 1 : 0);
   }
   const { admin } = await import("../admin_routes.js");
