@@ -288,7 +288,8 @@ export function createPlatformHandoffRouter({
       try {
         redeemed = await platform.call("POST", "/handoffs/redeem", { code }, timeoutMs);
       } catch (err) {
-        // a 403 is the platform refusing HR itself (a setting, not the code): the error page, as before
+        // a 403 here is the platform's own decision about this request (platform_client.js), e.g. "Product services
+        // only": it is about HR's client, not the code the person brought, so the error page (try again later)
         if (err instanceof PlatformError && err.status >= 400 && err.status < 500 && err.status !== 429 && err.status !== 403) {
           // unknown, used, expired or not ours: one answer for all (410 handoff_invalid)
           await audit({ outcome: "invalid", detail: `redeem ${err.status} ${err.code}` });

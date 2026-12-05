@@ -29,7 +29,8 @@
 // in the list. A company another product registered that HR isn't linked to can't be seen: the report says so.
 //
 // --link <hr>=<platform>: PUT /tenants/{platform}/links/hr, then HR keeps the platform tenant and reports the people.
-// When the platform company doesn't have HR switched on yet (403), HR keeps the platform tenant anyway and the report
+// When the platform company doesn't have HR switched on yet (403 "This account does not have hr", and only that
+// refusal: hrNotSwitchedOn()), HR keeps the platform tenant anyway and the report
 // says to switch HR on for it in the console: the platform.module.enabled that follows finds this HR company (by its
 // platform tenant) and finishes the link, instead of making a new one.
 //
@@ -145,6 +146,16 @@ async function reportPeople(companyId, { members, memberStore, platform }) {
   return members.sendPlan(platform, company, await members.planCompany(memberStore, company));
 }
 
+/**
+ * Whether the platform refused the link only because that platform company doesn't have HR switched on. The platform
+ * has no code of its own for it (every 403 it sends is code "forbidden"), so its exact message is matched:
+ *   figbloom-platform services/platform/src/app.ts, 'PUT /tenants/{id}/links/{module}' (line 901 at dev-staging
+ *   0a26d58): if (!(await store.getModule(tx, id, module))) throw forbidden(`This account does not have ${module}`);
+ * If the platform changes that message, this stops matching and the link fails (HR keeps nothing): the safe side.
+ */
+export const HR_NOT_SWITCHED_ON = "This account does not have hr";
+export const hrNotSwitchedOn = (err) => err?.status === 403 && err?.code === "forbidden" && err?.message === HR_NOT_SWITCHED_ON;
+
 const describe = (err) => `${err?.status ?? ""} ${err?.code ?? ""} ${err?.message || err}`.trim();
 
 /**
@@ -228,7 +239,8 @@ export async function run({ apply, links = [], only = [], store, platform, membe
         await platform.call("PUT", `/tenants/${encodeURIComponent(l.platform)}/links/hr`,
           { local_tenant_id: c.id, ...(typeof c.slug === "string" && SLUG_RE.test(c.slug) ? { local_slug: c.slug } : {}) }, TIMEOUT_MS);
       } catch (err) {
-        if (err?.status !== 403) throw err;
+        // only "that platform company doesn't have HR": any other refusal (403 included) fails, and HR keeps nothing
+        if (!hrNotSwitchedOn(err)) throw err;
         await store.setPlatformTenant(c.id, l.platform);
         totals.waiting_for_console += 1;
         log(`--link ${l.hr} "${c.name}" -> ${l.platform}: kept in HR, but that platform company doesn't have HR yet. Switch HR on for it in the console: the event that follows finishes the link with this company.`);

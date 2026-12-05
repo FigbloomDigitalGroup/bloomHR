@@ -424,12 +424,13 @@ export function createPlatformEventsRouter({ store = supabaseStore(), platform =
 }
 
 /**
- * Whether a failed send is worth trying again: the platform's refusals are final, except "not yet" kinds and 403 (the
- * platform refusing HR's client itself, e.g. a missing scope: fixed in the settings, then the event goes, as when such a
- * refusal was a 502).
+ * Whether a failed send is worth trying again: the platform's refusals are final (a 403 too: one that reaches here is
+ * the platform's own decision about this event, e.g. "This client sends hr.* events"; the event is marked failed with
+ * it), except the "not yet" kinds. A token or gateway refusal never reaches here as a 403: platform_client.js turns it
+ * into a 502, which is tried again.
  */
 export const retryable = (err) =>
-  !(err instanceof PlatformError) || !(err.status >= 400 && err.status < 500) || [403, 404, 408, 425, 429].includes(err.status);
+  !(err instanceof PlatformError) || !(err.status >= 400 && err.status < 500) || [404, 408, 425, 429].includes(err.status);
 
 /** Sends what waits in the outbox. Resolves { sent, retrying, failed }. */
 export async function flushOutbox({ store, platform, limit = OUTBOX_BATCH, timeoutMs = SEND_TIMEOUT_MS }) {

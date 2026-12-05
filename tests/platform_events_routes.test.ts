@@ -481,8 +481,9 @@ describe('the outbox (hr.employee.left)', () => {
     expect(db.finished.map(([id, , , retry]) => [id, retry])).toEqual([['e1', true], ['e2', false], ['e3', true]]);
     expect(mod.retryable(new PlatformError(404, 'tenant_not_found', 'x'))).toBe(true);
     expect(mod.retryable(new PlatformError(400, 'invalid', 'x'))).toBe(false);
-    // a 403 is the platform refusing HR's client itself (a setting): tried again, as when it reached HR as a 502
-    expect(mod.retryable(new PlatformError(403, 'forbidden', 'This client sends hr.* events'))).toBe(true);
+    // a 403 that reaches here is the platform's decision (platform_client.js turns token and gateway refusals into a 502)
+    expect(mod.retryable(new PlatformError(403, 'forbidden', 'This client sends hr.* events'))).toBe(false);
+    expect(mod.retryable(new PlatformError(502, 'platform_unavailable', 'refused the connection'))).toBe(true);
     expect(mod.retryable(new Error('network'))).toBe(true);
   });
 });

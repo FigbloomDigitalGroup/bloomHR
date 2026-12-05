@@ -98,6 +98,33 @@ describe('the credential: only a refusal of the token itself', () => {
   it('an empty 403 too', async () => {
     answer = () => ({ status: 403 });
     expect(await client().call('GET', '/x').catch((e) => e)).toMatchObject({ status: 502, code: 'platform_unavailable' });
+    expect(apiCalls).toHaveLength(2);
+  });
+  it("logs what the gateway said (never the token)", async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    answer = () => ({ status: 403, body: { message: 'Forbidden' } });
+    await client().call('GET', '/x').catch(() => {});
+    const logged = error.mock.calls.flat().join(' ');
+    expect(logged).toContain('gateway said: Forbidden');
+    expect(logged).not.toMatch(/token-\d/);
+  });
+});
+
+describe('a 403 from something in front of the platform (not a token refusal)', () => {
+  it('"Missing Authentication Token" (no such route): a 502, not retried, the gateway message logged', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    answer = () => ({ status: 403, body: { message: 'Missing Authentication Token' } });
+    const err = await client().call('GET', '/no-such-route').catch((e) => e);
+    expect(err).toMatchObject({ status: 502, code: 'platform_unavailable', message: "The Figbloom platform's gateway refused the request. Check the platform address and route." });
+    expect(apiCalls).toHaveLength(1);
+    expect(error.mock.calls.flat().join(' ')).toContain('gateway said: Missing Authentication Token');
+  });
+  it('a firewall page that is not JSON: the same, its text logged without the tags', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    answer = () => ({ status: 403, body: '<html><body><h1>Request blocked</h1> by the firewall</body></html>' });
+    expect(await client().call('GET', '/x').catch((e) => e)).toMatchObject({ status: 502, code: 'platform_unavailable' });
+    expect(apiCalls).toHaveLength(1);
+    expect(error.mock.calls.flat().join(' ')).toContain('gateway said: Request blocked by the firewall');
   });
 });
 
@@ -118,12 +145,21 @@ describe("the platform's own 403: a decision about this request", () => {
     answer = () => ({ status: 409, body: { error: { code: 'local_id_linked_elsewhere', message: 'linked to another' } } });
     expect(await client().call('PUT', '/x', {}).catch((e) => e)).toMatchObject({ status: 409, code: 'local_id_linked_elsewhere' });
   });
-  it('credentialRefused(): 401 always; 403 only without the error body', () => {
+  it('a platform 403 with an odd code is still the platform\'s answer: passed on as platform_error', async () => {
+    answer = () => ({ status: 403, body: { error: { code: 'Not-Allowed!', message: 'Only an owner of this account can do this' } } });
+    const err = await client().call('PUT', '/x', {}).catch((e) => e);
+    expect(err).toMatchObject({ status: 403, code: 'platform_error', message: 'Only an owner of this account can do this' });
+    expect(apiCalls).toHaveLength(1);
+  });
+  it('credentialRefused() and refusalKind()', () => {
     expect(mod.credentialRefused(401, { error: { code: 'unauthorized', message: 'x' } })).toBe(true);
-    expect(mod.credentialRefused(403, { message: 'Forbidden' })).toBe(true);
-    expect(mod.credentialRefused(403, null)).toBe(true);
-    expect(mod.credentialRefused(403, { error: { code: 'forbidden', message: 'Only an owner' } })).toBe(false);
-    expect(mod.credentialRefused(404, null)).toBe(false);
+    expect(mod.credentialRefused(403, { message: 'Forbidden' }, '{"message":"Forbidden"}')).toBe(true);
+    expect(mod.credentialRefused(403, null, '')).toBe(true);
+    expect(mod.credentialRefused(403, { error: { code: 'forbidden', message: 'Only an owner' } }, 'x')).toBe(false);
+    expect(mod.credentialRefused(404, null, '')).toBe(false);
+    expect(mod.refusalKind(403, { error: { code: 'ODD', message: 'x' } }, 'x')).toBe('platform');
+    expect(mod.refusalKind(403, { message: 'Missing Authentication Token' }, 'x')).toBe('gateway');
+    expect(mod.refusalKind(403, null, '<html>blocked</html>')).toBe('gateway');
   });
 });
 
@@ -153,5 +189,37 @@ describe('register-hr-companies-on-platform --link --apply, through the real cli
     expect(companies[0].platform_tenant_id).toBe(PT);
     expect(lines.join(' | ')).toContain('Switch HR on for it in the console');
     expect(apiCalls.filter((c) => c.path === `/tenants/${PT}/links/hr`)).toHaveLength(1);
+  });
+  for (const message of ['Only an owner of this account can do this', 'This client speaks for hr, not fleet', 'Product services only', 'This account does not have fleet']) {
+    it(`any other 403 ("${message}"): failed, HR keeps no platform tenant`, async () => {
+      answer = (method, path) =>
+        method === 'PUT' && path === `/tenants/${PT}/links/hr`
+          ? { status: 403, body: { error: { code: 'forbidden', message } } }
+          : { status: 200, body: {} };
+      const companies = [{ id: HR, name: 'Odd Co', slug: 'odd-co', status: 'active', platform_tenant_id: null as string | null, kra_pin: null }];
+      const store = {
+        companies: async () => companies.map((c) => ({ ...c })),
+        setPlatformTenant: async (id: string, pt: string) => {
+          companies.find((c) => c.id === id)!.platform_tenant_id = pt;
+        },
+      };
+      const script = await import('../scripts/register-hr-companies-on-platform.mjs');
+      const members = await import('../platform_members.js');
+      const lines: string[] = [];
+      const totals = await script.run({
+        apply: true, links: [{ hr: HR, platform: PT }], store, platform: client(), members, memberStore: {} as never,
+        log: (l: string) => lines.push(l),
+      } as never);
+      expect(totals).toMatchObject({ waiting_for_console: 0, linked: 0, failed: 1 });
+      expect(companies[0].platform_tenant_id).toBeNull();
+      expect(lines.join(' | ')).toContain(message);
+    });
+  }
+  it('hrNotSwitchedOn() matches only the platform\'s exact refusal', async () => {
+    const script = await import('../scripts/register-hr-companies-on-platform.mjs');
+    expect(script.hrNotSwitchedOn(new mod.PlatformError(403, 'forbidden', 'This account does not have hr'))).toBe(true);
+    expect(script.hrNotSwitchedOn(new mod.PlatformError(403, 'forbidden', 'This account does not have fleet'))).toBe(false);
+    expect(script.hrNotSwitchedOn(new mod.PlatformError(403, 'platform_error', 'This account does not have hr'))).toBe(false);
+    expect(script.hrNotSwitchedOn(new mod.PlatformError(502, 'platform_unavailable', 'This account does not have hr'))).toBe(false);
   });
 });
