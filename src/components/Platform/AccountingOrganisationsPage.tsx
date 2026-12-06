@@ -92,7 +92,7 @@ export default function AccountingOrganisationsPage() {
     void myPlatformRole().then(setRole);
   }, []);
 
-  const { mark, isCurrent, hrCell: hrCellOf } = useOrganisationHr<AccountingOrganisation, Load>({
+  const { mark, withLatestHr, latestHrOf, hrCell: hrCellOf } = useOrganisationHr<AccountingOrganisation, Load>({
     load, setLoad, setViewing, getHr: getAccountingHr, enable: enableAccountingHr, product: 'Figbloom Accounting', explain: ACCOUNTING_HR_EXPLAIN,
   });
 
@@ -101,13 +101,12 @@ export default function AccountingOrganisationsPage() {
     setLoad(null);
     try {
       const fresh = await listAccountingOrganisations();
-      if (isCurrent(at)) setLoad(fresh);
+      // never dropped: HR states learnt while it was being read are put back over it
+      setLoad({ ...fresh, organizations: withLatestHr(fresh.organizations, at) });
     } catch (err) {
-      if (isCurrent(at)) {
-        setLoad({ problem: accountingProblem(err), message: err instanceof Error ? err.message : 'Could not load the Accounting organisations.' });
-      }
+      setLoad({ problem: accountingProblem(err), message: err instanceof Error ? err.message : 'Could not load the Accounting organisations.' });
     }
-  }, [mark, isCurrent]);
+  }, [mark, withLatestHr]);
 
   useEffect(() => {
     if (allowed) void fetchOrganisations();
@@ -127,11 +126,11 @@ export default function AccountingOrganisationsPage() {
   const view = (o: AccountingOrganisation) => {
     setViewing(o);
     if (!o.in_accounting || !o.id) return;
-    // the latest counts; the row's are shown meanwhile, and kept if Accounting doesn't answer (or an Enable came since)
+    // the latest counts; the row's are shown meanwhile, and kept if Accounting doesn't answer (with any HR state learnt since put back over it)
     const at = mark();
     getAccountingOrganisation(o.id).then(
       (fresh) => {
-        if (isCurrent(at)) setViewing((v) => (v && v.id === fresh.id ? fresh : v));
+        setViewing((v) => (v && v.id === fresh.id ? latestHrOf(fresh, at) : v));
       },
       () => {}
     );
@@ -154,12 +153,13 @@ export default function AccountingOrganisationsPage() {
       toast.success(`${acting.organisation.name}: ${label.toLowerCase()}. Figbloom Accounting applies it shortly.`);
       setActing(null);
       if (updated) {
-        setLoad({
-          ...list,
-          organizations: list.organizations.map((o) =>
+        // the list as it is now (HR states may have changed meanwhile), with the new status
+        setLoad((l) => (l && 'organizations' in l ? {
+          ...l,
+          organizations: l.organizations.map((o) =>
             o.organization_id === updated.organization_id ? { ...o, status: updated.status, status_reason: updated.status_reason } : o
           ),
-        });
+        } : l));
       } else await fetchOrganisations();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'The organisation was not changed.');

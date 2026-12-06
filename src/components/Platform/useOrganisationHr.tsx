@@ -8,8 +8,10 @@ import { hrEnableable, withOrgHr, type OrgHr } from '../../lib/platformOrgHr';
 // company (or finds the one it already has for that platform account) and invites the organisation's admin. "—" when
 // the organisation has no platform account (or the platform isn't connected).
 //
-// - Enables are counted: an answer to a request started before the latest Enable (the list, the details, a check) is
-//   stale (it may still say Off) and is dropped (isCurrent()), so it never brings Enable back.
+// - HR states learnt here (an Enable's answer, a check's) are remembered with a counter. An answer to a request that
+//   started before one of them (the list, the details, a check) may still say Off: it is used, but each remembered
+//   state newer than the request is put back over it (withLatestHr() / latestHrOf()), so a stale Off never brings
+//   Enable back, and a whole answer is never dropped.
 // - While some are Enabling, only those are asked about (getHr), every 10 seconds for a minute; a failed ask is tried
 //   again at the next one; each answer updates the list and the open details.
 // - No admin sent (admins_invited 0): a warning to use Invite admin instead of the usual message.
@@ -42,10 +44,28 @@ const organisationsOf = <T,>(load: unknown): T[] | null =>
   load && typeof load === 'object' && 'organizations' in load ? (load as { organizations: T[] }).organizations : null;
 
 export function useOrganisationHr<T extends HrOrganisation, L>({ load, setLoad, setViewing, getHr, enable, product, explain }: Options<T, L>) {
-  const enables = useRef(0);
-  /** A marker for a request starting now; isCurrent(marker) says whether no Enable came since. */
-  const mark = useCallback(() => enables.current, []);
-  const isCurrent = useCallback((marker: number) => marker === enables.current, []);
+  // the counter, and each tenant's latest HR state learnt here with the counter's value then
+  const changes = useRef(0);
+  const learnt = useRef(new Map<string, { hr: OrgHr; at: number }>());
+  /** A marker for a request starting now (pass it to withLatestHr() / latestHrOf() with its answer). */
+  const mark = useCallback(() => changes.current, []);
+  /** A tenant's HR state learnt since the marker, if any. */
+  const newerHr = useCallback((tenant: string | null | undefined, marker: number) => {
+    const known = tenant ? learnt.current.get(tenant) : undefined;
+    return known && known.at > marker ? known.hr : null;
+  }, []);
+  /** A list answered to a request marked `marker`, with the HR states learnt since put back over it. */
+  const withLatestHr = useCallback(<O extends HrOrganisation>(list: O[], marker: number): O[] =>
+    list.map((o) => {
+      const hr = newerHr(o.platform_tenant_id, marker);
+      return hr ? { ...o, hr } : o;
+    }), [newerHr]);
+  /** One organisation answered to a request marked `marker`, the same way. */
+  const latestHrOf = useCallback(<O extends HrOrganisation>(o: O, marker: number): O => withLatestHr([o], marker)[0], [withLatestHr]);
+  const learn = useCallback((tenant: string, hr: OrgHr) => {
+    changes.current += 1;
+    learnt.current.set(tenant, { hr, at: changes.current });
+  }, []);
 
   /** One organisation's new HR state, in the list and in the open details. */
   const applyHr = useCallback((tenant: string, hr: OrgHr) => {
@@ -67,11 +87,14 @@ export function useOrganisationHr<T extends HrOrganisation, L>({ load, setLoad, 
     let live = true;
     const timer = setTimeout(() => {
       polls.current += 1;
-      const at = enables.current;
+      const at = changes.current;
       void Promise.allSettled(enablingKey.split(',').map((t) => getHr(t).then((hr) => ({ t, hr })))).then((answers) => {
         if (!live) return;
-        if (at === enables.current) {
-          for (const a of answers) if (a.status === 'fulfilled') applyHr(a.value.t, a.value.hr);
+        for (const a of answers) {
+          // a state learnt since this check started (an Enable's answer) is newer than the check's
+          if (a.status !== 'fulfilled' || newerHr(a.value.t, at)) continue;
+          learn(a.value.t, a.value.hr);
+          applyHr(a.value.t, a.value.hr);
         }
         setPollTick((n) => n + 1);
       });
@@ -80,15 +103,14 @@ export function useOrganisationHr<T extends HrOrganisation, L>({ load, setLoad, 
       live = false;
       clearTimeout(timer);
     };
-  }, [enablingKey, pollTick, applyHr, getHr]);
+  }, [enablingKey, pollTick, applyHr, getHr, newerHr, learn]);
 
   const enableHr = async (o: T) => {
     const tenant = o.platform_tenant_id;
     if (!tenant) throw new Error('This organisation has no Figbloom platform account yet.');
-    enables.current += 1;
     const { hr, admins_invited } = await enable(tenant);
-    // anything asked before this answer is stale too
-    enables.current += 1;
+    // anything asked before this answer gets this state put back over its own
+    learn(tenant, hr);
     polls.current = 0;
     applyHr(tenant, hr);
     return {
@@ -110,5 +132,5 @@ export function useOrganisationHr<T extends HrOrganisation, L>({ load, setLoad, 
       <span className="text-muted-foreground" title="This organisation has no Figbloom platform account yet">{labelled ? 'HR & Payroll: ' : ''}—</span>
     );
 
-  return { mark, isCurrent, hrCell };
+  return { mark, withLatestHr, latestHrOf, hrCell };
 }
