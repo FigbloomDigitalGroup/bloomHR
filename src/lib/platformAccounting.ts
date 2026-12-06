@@ -1,5 +1,5 @@
 import { ApiError, apiRequest } from './adminApi';
-import type { FleetHr } from './platformFleet';
+import { enableOrgHr, getOrgHr, withOrgHr, type OrgHr } from './platformOrgHr';
 
 // Figbloom Accounting's organisations in the console (/platform/accounting/organizations; ERP/ACCOUNTING_CONTRACT.md
 // phase 3, the CRM_PLATFORM_CONTRACT pattern with product "accounting"). Accounting's own summaries (admin, members,
@@ -69,7 +69,7 @@ export interface AccountingOrganisation {
 }
 
 /** off: not switched on; enabling: switched on, HR hasn't linked its company yet; on: linked; unknown: couldn't ask. */
-export type AccountingHr = FleetHr;
+export type AccountingHr = OrgHr;
 
 export interface AccountingOrganisationsList {
   organizations: AccountingOrganisation[];
@@ -199,35 +199,17 @@ export async function getAccountingOrganisation(id: string): Promise<AccountingO
   return withCounts(result.organization);
 }
 
-const PLATFORM_NOT_UNDERSTOOD = 'The Figbloom platform sent something the console does not understand.';
-
 /**
  * Switches HR & Payroll on for an Accounting organisation (its platform account). Returns its HR state now and how
  * many admins were sent for HR to invite (0: Accounting gave none, or didn't answer).
  */
-export async function enableAccountingHr(platformTenantId: string): Promise<{ hr: AccountingHr; admins_invited: number }> {
-  const result = await apiRequest<{ organization?: { platform_tenant_id: string; hr?: AccountingHr; admins_invited?: number } }>(
-    'POST',
-    `/platform/accounting/hr/${encodeURIComponent(platformTenantId)}/enable`
-  );
-  if (!result?.organization?.hr) throw new Error(PLATFORM_NOT_UNDERSTOOD);
-  const n = Number(result.organization.admins_invited);
-  return { hr: result.organization.hr, admins_invited: Number.isFinite(n) ? n : 0 };
-}
+export const enableAccountingHr = (platformTenantId: string) => enableOrgHr('accounting', platformTenantId);
 
 /** One organisation's HR state now (its platform account), to follow it while it is Enabling. */
-export async function getAccountingHr(platformTenantId: string): Promise<AccountingHr> {
-  const result = await apiRequest<{ organization?: { platform_tenant_id: string; hr?: AccountingHr } }>(
-    'GET',
-    `/platform/accounting/hr/${encodeURIComponent(platformTenantId)}`
-  );
-  if (!result?.organization?.hr) throw new Error(PLATFORM_NOT_UNDERSTOOD);
-  return result.organization.hr;
-}
+export const getAccountingHr = (platformTenantId: string) => getOrgHr('accounting', platformTenantId);
 
 /** The list with one organisation's HR state replaced (after switching it on). */
-export const withAccountingHr = (list: AccountingOrganisation[], platformTenantId: string, hr: AccountingHr) =>
-  list.map((o) => (o.platform_tenant_id === platformTenantId ? { ...o, hr } : o));
+export const withAccountingHr = (list: AccountingOrganisation[], platformTenantId: string, hr: AccountingHr) => withOrgHr(list, platformTenantId, hr);
 
 /** HR & Payroll can be switched on only for an active organisation on the platform, with a platform account. */
-export const hrEnableable = (o: AccountingOrganisation) => o.status === 'active' && !!o.platform_tenant_id;
+export { hrEnableable } from './platformOrgHr';

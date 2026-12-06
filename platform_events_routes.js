@@ -218,8 +218,8 @@ function personId(data) {
  * Which product a platform.module.enabled is for: data.source / data.product when the platform names one of HR's
  * products, else "fleet" or "property" when the console named that product's people (admin roles fleet_*, property_*),
  * else "schools" when it named a school's (school_*). Otherwise a switch-on that names a standalone source (portal,
- * signup, console, payment), or a Figbloom Accounting organisation's admins (accounting_*), is a standalone company:
- * that source ("console" for Accounting's admins without one). Anything else is "schools" (as before Fleet). HR
+ * signup, console, payment), or a Figbloom Accounting or CRM organisation's admins (accounting_*, crm_*), is a
+ * standalone company: that source ("console" for those admins without one). Anything else is "schools" (as before Fleet). HR
  * corrects it from the first staff event if it guessed wrong (platform_upsert_staff()).
  * (platform_enable_hr() itself still files a source it doesn't know as schools: only platform_setup_hr(), with
  * PLATFORM_SETUP_FROM_PROFILE on, keeps a standalone source.)
@@ -234,7 +234,7 @@ export function enabledSource(data) {
   if (roles.some((r) => /^property_/.test(r))) return "property";
   if (roles.some((r) => /^school_/.test(r))) return "schools";
   if (STANDALONE_SOURCES.includes(data?.source)) return data.source;
-  if (roles.some((r) => /^accounting_/.test(r))) return "console";
+  if (roles.some((r) => /^(accounting|crm)_/.test(r))) return "console";
   return "schools";
 }
 

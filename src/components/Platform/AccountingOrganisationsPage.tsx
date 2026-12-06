@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import toast from 'react-hot-toast';
 import { AlertTriangle, Info, Plus } from 'lucide-react';
 import { Button, Card, Modal, PageHeader, SearchInput, StatusPill, TableScroll } from '../UI';
 import type { StatusTone } from '../UI';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import ConsoleStatRow, { ConsoleStat } from './ConsoleStat';
-import { HrPayrollCell } from './SchoolHr';
+import { useOrganisationHr } from './useOrganisationHr';
 import { myPlatformRole, roleCan, type PlatformRole } from '../../lib/platformRoles';
 import {
   ACCOUNTING_STATUSES, ACCOUNTING_STATUS_LABELS, MAX_ACCOUNTING_REASON, createAccountingOrganisation, accountingActions, accountingProblem, accountingTotals, fieldErrorsByPath,
-  enableAccountingHr, filterOrganisations, getAccountingHr, getAccountingOrganisation, hrEnableable, listAccountingOrganisations, registered,
-  setAccountingOrganisationStatus, statusOf, withAccountingHr,
+  enableAccountingHr, filterOrganisations, getAccountingHr, getAccountingOrganisation, listAccountingOrganisations, registered,
+  setAccountingOrganisationStatus, statusOf,
   type AccountingAction, type AccountingOrganisation, type AccountingOrganisationsList, type AccountingProblem,
 } from '../../lib/platformAccounting';
 
@@ -22,15 +22,9 @@ import {
 // reason) or reactivated, on the Figbloom platform, which tells Accounting. Creating, suspending and reactivating are
 // Owner/Admin (approve_companies); every console role sees the list. An organisation opens a detail panel. A new
 // organisation can't be suspended until Accounting has registered it with the platform.
-// HR & Payroll per organisation: Off / Enabling / On, with Enable for Owner/Admin, as on the Fleet companies page;
-// Figbloom HR then sets up the company (or finds the one it already has for that platform account) and invites the
-// organisation's admin. "—" when the organisation has no platform account (or the platform isn't connected).
+// HR & Payroll per organisation: Off / Enabling / On, with Enable for Owner/Admin on an active organisation, as on the
+// Fleet companies page (useOrganisationHr, shared with the CRM organisations page).
 
-const HR_POLL_MS = 10 * 1000;
-const HR_MAX_POLLS = 6; // a minute of "Enabling" before it waits for a reload
-const NO_ADMIN_INVITED = (name: string) =>
-  `${name}: HR & Payroll is being switched on, but no admin was invited (Figbloom Accounting gave no admin address, or ` +
-  "didn't answer). Use Invite admin once it is On.";
 const ACCOUNTING_HR_EXPLAIN =
   'Figbloom HR sets up an HR company for this organisation (or finds the one it already has for it), links it and ' +
   "emails the organisation's admin an invitation to it. Nothing in Figbloom Accounting changes. Recorded on the " +
@@ -98,59 +92,26 @@ export default function AccountingOrganisationsPage() {
     void myPlatformRole().then(setRole);
   }, []);
 
-  // counts the Enables: an answer to a request started before the latest Enable is stale (it may still say Off) and is
-  // dropped, so it never brings Enable back for an organisation already being switched on
-  const enables = useRef(0);
+  const { mark, isCurrent, hrCell: hrCellOf } = useOrganisationHr<AccountingOrganisation, Load>({
+    load, setLoad, setViewing, getHr: getAccountingHr, enable: enableAccountingHr, product: 'Figbloom Accounting', explain: ACCOUNTING_HR_EXPLAIN,
+  });
 
   const fetchOrganisations = useCallback(async () => {
-    const at = enables.current;
+    const at = mark();
     setLoad(null);
     try {
       const fresh = await listAccountingOrganisations();
-      if (at === enables.current) setLoad(fresh);
+      if (isCurrent(at)) setLoad(fresh);
     } catch (err) {
-      if (at === enables.current) {
+      if (isCurrent(at)) {
         setLoad({ problem: accountingProblem(err), message: err instanceof Error ? err.message : 'Could not load the Accounting organisations.' });
       }
     }
-  }, []);
+  }, [mark, isCurrent]);
 
   useEffect(() => {
     if (allowed) void fetchOrganisations();
   }, [allowed, fetchOrganisations]);
-
-  /** One organisation's new HR state, in the list and in the open details. */
-  const applyHr = useCallback((tenant: string, hr: NonNullable<AccountingOrganisation['hr']>) => {
-    setLoad((l) => (l && 'organizations' in l ? { ...l, organizations: withAccountingHr(l.organizations, tenant, hr) } : l));
-    setViewing((v) => (v && v.platform_tenant_id === tenant ? { ...v, hr } : v));
-  }, []);
-
-  // HR links the company a few seconds after it is switched on: meanwhile ask about those Enabling only (not the whole
-  // list), every 10 seconds for a minute. A failed ask is tried again at the next one.
-  const polls = useRef(0);
-  const [pollTick, setPollTick] = useState(0);
-  const enablingKey = load && 'organizations' in load
-    ? [...new Set(load.organizations.filter((o) => o.hr?.state === 'enabling' && o.platform_tenant_id).map((o) => o.platform_tenant_id as string))].sort().join(',')
-    : '';
-  useEffect(() => {
-    if (!enablingKey || polls.current >= HR_MAX_POLLS) return;
-    let live = true;
-    const timer = setTimeout(() => {
-      polls.current += 1;
-      const at = enables.current;
-      void Promise.allSettled(enablingKey.split(',').map((t) => getAccountingHr(t).then((hr) => ({ t, hr })))).then((answers) => {
-        if (!live) return;
-        if (at === enables.current) {
-          for (const a of answers) if (a.status === 'fulfilled') applyHr(a.value.t, a.value.hr);
-        }
-        setPollTick((n) => n + 1);
-      });
-    }, HR_POLL_MS);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [enablingKey, pollTick, applyHr]);
 
   const list = load && 'organizations' in load ? load : null;
   const organisations = list?.organizations ?? null;
@@ -161,35 +122,16 @@ export default function AccountingOrganisationsPage() {
 
   const actionsFor = (o: AccountingOrganisation) => (platformOk && canManage ? accountingActions(o) : []);
 
-  const enableHr = async (o: AccountingOrganisation) => {
-    const tenant = o.platform_tenant_id;
-    if (!tenant) throw new Error('This organisation has no Figbloom platform account yet.');
-    enables.current += 1;
-    const { hr, admins_invited } = await enableAccountingHr(tenant);
-    // anything asked before this answer is stale too
-    enables.current += 1;
-    polls.current = 0;
-    applyHr(tenant, hr);
-    return { state: hr.state, warning: hr.state !== 'on' && admins_invited === 0 ? NO_ADMIN_INVITED(o.name) : null };
-  };
-  // Enable only for an active organisation (Invite admin, once On, whatever its status)
-  const hrCell = (o: AccountingOrganisation, labelled = false) =>
-    o.hr ? (
-      <HrPayrollCell name={o.name} state={o.hr.state} labelled={labelled}
-        canEnable={canManage && platformOk && !!o.platform_tenant_id && (o.hr.state !== 'off' || hrEnableable(o))}
-        platformTenantId={o.platform_tenant_id} enable={() => enableHr(o)} explain={ACCOUNTING_HR_EXPLAIN} invitees="the organisation's admin" />
-    ) : (
-      <span className="text-muted-foreground" title="This organisation has no Figbloom platform account yet">{labelled ? 'HR & Payroll: ' : ''}—</span>
-    );
+  const hrCell = (o: AccountingOrganisation, labelled = false) => hrCellOf(o, { canManage, platformOk, labelled });
 
   const view = (o: AccountingOrganisation) => {
     setViewing(o);
     if (!o.in_accounting || !o.id) return;
     // the latest counts; the row's are shown meanwhile, and kept if Accounting doesn't answer (or an Enable came since)
-    const at = enables.current;
+    const at = mark();
     getAccountingOrganisation(o.id).then(
       (fresh) => {
-        if (at === enables.current) setViewing((v) => (v && v.id === fresh.id ? fresh : v));
+        if (isCurrent(at)) setViewing((v) => (v && v.id === fresh.id ? fresh : v));
       },
       () => {}
     );

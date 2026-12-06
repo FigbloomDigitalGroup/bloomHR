@@ -25,11 +25,20 @@
 // CRM sends counts only (members, invitations, leads, open deals, companies): no deal values and no customer data, and
 // toSummary() keeps only the fields below, so nothing else CRM might add ever reaches the browser.
 //
+// HR & Payroll per organisation, as on the Accounting organisations page (platform_product_hr.js): each organisation's
+// platform tenant is the one CRM linked (CRM registers its tenant with its own organisation ID as the local ID: PUT
+// /products/crm/tenants/{organisation ID}), with its HR state, off / enabling / on. GET /hr/:tenantId reads one;
+// POST /hr/:tenantId/enable (approve_companies, an active organisation only) switches it on with the organisation's
+// first Management member from CRM's summary (its admin, read by the organisation's own ID) as a crm_admin, and says
+// how many admins it sent. HR sets it up as a standalone company (the platform names the source "console").
+//
 // Errors are { error: { code, message, field_errors? } }; field_errors ([{ path, message }], path one of name, slug,
 // adminName, adminEmail) come from CRM's own validation of a new organisation, or from the checks here.
 import express from "express";
 import { PLATFORM_TIMEOUT_MS, PlatformError } from "./platform_client.js";
 import { MAX_REASON, callPlatform, callerWith } from "./platform_school_groups_routes.js";
+import { fillHrStates } from "./platform_fleet_routes.js";
+import { addProductHrRoutes, summaryAdmins, tenantHrFields } from "./platform_product_hr.js";
 
 export { MAX_REASON } from "./platform_school_groups_routes.js";
 export const CRM_TIMEOUT_MS = 8 * 1000;
@@ -47,6 +56,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const MAX_NAME = 200;
 export const MAX_SLUG = 63;
 export const MAX_EMAIL = 254;
+// the admin role HR is told about: crm_* is a standalone company to HR (platform_events_routes.js enabledSource())
+export const CRM_ADMIN_ROLE = "crm_admin";
 
 /**
  * What the console may do to a CRM organisation: the platform status it becomes, from which, and the permission. Both
@@ -202,6 +213,7 @@ export async function crmOrganization(id, timeoutMs) {
 
 function toPlatformOrganization(o) {
   const link = Array.isArray(o?.links) ? o.links.find((l) => l?.module === MODULE) ?? null : null;
+  const localId = link?.local_organization_id != null ? String(link.local_organization_id) : null;
   return {
     id: String(o?.id ?? ""),
     name: String(o?.name ?? ""),
@@ -209,7 +221,9 @@ function toPlatformOrganization(o) {
     status_reason: o?.status_reason ?? null,
     owner_email: o?.owner_email ?? null,
     created_at: o?.created_at ?? null,
-    local_organization_id: link?.local_organization_id != null ? String(link.local_organization_id) : null,
+    local_organization_id: localId,
+    // the tenant CRM linked (with the organisation's ID as the local ID), and its HR state (platform_product_hr.js)
+    ...tenantHrFields(o, MODULE, localId),
   };
 }
 
@@ -251,6 +265,8 @@ function withPlatform(s, o) {
     organization_id: o?.id ?? null,
     status: o?.status || null,
     status_reason: o?.status_reason ?? null,
+    platform_tenant_id: o?.platform_tenant_id ?? null,
+    hr: o?.hr ?? null,
   };
 }
 
@@ -278,6 +294,8 @@ export function mergeOrganizations(summaries, organizations) {
       organization_id: o.id,
       status: o.status || null,
       status_reason: o.status_reason,
+      platform_tenant_id: o.platform_tenant_id,
+      hr: o.hr,
     });
   }
   return merged;
@@ -324,6 +342,16 @@ export function newOrganizationInput(body) {
   return { name, ...(slug ? { slug } : {}), adminName, adminEmail: adminEmail.toLowerCase() };
 }
 
+/**
+ * The organisation's administrator for HR to invite, from CRM's summary (its first Management member): [{ email, name,
+ * role: crm_admin }] when it has a real address, else nobody. Never throws.
+ */
+export function crmAdmins(organizationId, timeoutMs) {
+  return summaryAdmins({
+    organizationId, idRe: CRM_ID_RE, readSummary: (id) => crmOrganization(id, timeoutMs), role: CRM_ADMIN_ROLE, tag: TAG, product: "CRM",
+  });
+}
+
 function send(res, err) {
   if (err instanceof PlatformError) {
     const fieldErrors = Array.isArray(err.fieldErrors) ? err.fieldErrors : [];
@@ -353,6 +381,7 @@ export function createCrmRouter({
       await callerWith(req, "view", "Your console role can't see CRM organisations.");
       const [summaries, platform] = await Promise.all([crmOrganizations(timeoutMs), platformOrNot(platformTimeoutMs)]);
       const organizations = mergeOrganizations(summaries, platform.organizations);
+      if (platform.ok) await fillHrStates(organizations, platformTimeoutMs);
       res.json({ organizations, counts: countByStatus(organizations), truncated: platform.truncated, platform: platformNote(platform) });
     } catch (err) {
       send(res, err);
@@ -367,6 +396,7 @@ export function createCrmRouter({
       if (!CRM_ID_RE.test(id)) throw new PlatformError(400, "invalid_organization_id", "That is not a CRM organisation's ID.");
       const [summary, platform] = await Promise.all([crmOrganization(id, timeoutMs), platformOrNot(platformTimeoutMs)]);
       const [organization] = mergeOrganizations([summary], platform.organizations.filter((o) => o.id === summary.platform_organization_id || o.local_organization_id === summary.id));
+      if (platform.ok) await fillHrStates([organization], platformTimeoutMs);
       res.json({ organization, platform: platformNote(platform) });
     } catch (err) {
       send(res, err);
@@ -446,6 +476,16 @@ export function createCrmRouter({
     } catch (err) {
       send(res, err);
     }
+  });
+
+  // GET /api/platform/crm/hr/:tenantId -> { organization: { platform_tenant_id, hr } }. Permission: view.
+  // POST /api/platform/crm/hr/:tenantId/enable -> { organization: { platform_tenant_id, hr, admins_invited } }.
+  // Permission: approve_companies, an active organisation only, with the organisation's admin from CRM (crmAdmins(), by
+  // the organisation's own ID). See platform_product_hr.js.
+  addProductHrRoutes(router, {
+    module: MODULE, product: "Figbloom CRM", noun: "a CRM organisation", notFoundCode: "not_a_crm_organization",
+    viewDenied: "Your console role can't see CRM organisations.", tag: TAG, send, platformTimeoutMs,
+    organizations: platformCrmOrganizations, admins: (id) => crmAdmins(id, timeoutMs),
   });
 
   return router;
