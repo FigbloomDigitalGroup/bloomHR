@@ -33,7 +33,8 @@ import { isConsoleHost } from './lib/console';
 import {
   autoSignInReturn, clearReturnPath, noteAutoAttempt, signedInLandsOnItsOwn, switchToPortalAccount, takeReturnPath,
 } from './lib/figbloomAutoSignIn';
-import { startFigbloomSignIn } from './lib/figbloomSignIn';
+import { clearFigbloomSignInState, startFigbloomSignIn } from './lib/figbloomSignIn';
+import { apiRequest } from './lib/adminApi';
 import FigbloomBar from './components/Layout/FigbloomBar';
 import { figbloomBarEnabled, syncPrerenderCookie } from './lib/figbloomBar';
 
@@ -661,14 +662,26 @@ function WorkspaceApp() {
   // The portal is signed in as another Figbloom account than HR's session (the bar's figbloom-bar-account-mismatch,
   // lib/figbloomAutoSignIn.ts): end only HR's session (not the portal's), then the silent Figbloom sign-in, which comes
   // back as the portal's account on this same page
-  const handleAccountMismatch = useCallback(async () => {
-    setAutoSigningIn(true);
-    clearAllTimers();
-    sessionStorage.removeItem('isMFAProcess');
-    sessionStorage.removeItem('mfaCompleted');
-    localStorage.removeItem('selectedTown');
+  const handleAccountMismatch = useCallback(async (portalSub: string) => {
     try {
-      await switchToPortalAccount({ signOutLocal: () => supabase.auth.signOut({ scope: 'local' }), start: startFigbloomSignIn });
+      const outcome = await switchToPortalAccount({
+        portalSub,
+        canSwitch: async (sub) => (await apiRequest<{ ok?: boolean }>('POST', '/figbloom-bar/can-switch', { portalSub: sub }))?.ok === true,
+        signOutLocal: async () => {
+          // from here on HR's session ends: the loader, not a flash of the sign-in page
+          setAutoSigningIn(true);
+          clearAllTimers();
+          sessionStorage.removeItem('isMFAProcess');
+          sessionStorage.removeItem('mfaCompleted');
+          localStorage.removeItem('selectedTown');
+          return supabase.auth.signOut({ scope: 'local' });
+        },
+        clearSignInState: clearFigbloomSignInState,
+        start: startFigbloomSignIn,
+      });
+      if (outcome === 'kept') {
+        toast("You're signed in to Figbloom with another account, which can't open this HR company. You're still signed in here.", { duration: 6000 });
+      }
     } catch (err) {
       console.error('[figbloom-account-switch] could not start:', err instanceof Error ? err.message : 'unknown error');
       setAutoSigningIn(false);

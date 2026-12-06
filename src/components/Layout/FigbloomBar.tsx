@@ -12,7 +12,7 @@ import { createElement, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { apiRequest } from '../../lib/adminApi';
 import { barPageName, loadBarScript, portalSignOutUrl, portalUrl } from '../../lib/figbloomBar';
-import { ACCOUNT_MISMATCH_EVENT, shouldSwitchAccount, type AccountMismatch } from '../../lib/figbloomAutoSignIn';
+import { ACCOUNT_MISMATCH_EVENT, noteAccountSwitch, switchTarget, type AccountMismatch } from '../../lib/figbloomAutoSignIn';
 import { isConsoleHost } from '../../lib/console';
 
 interface BarContext {
@@ -25,8 +25,8 @@ interface Props {
   email?: string | null;
   /** HR's own sign-out, then the browser goes to `then` */
   onSignOut: (then: string) => void | Promise<void>;
-  /** the portal is signed in as another account than HR's: end HR's session only and sign in again silently */
-  onAccountMismatch?: () => void | Promise<void>;
+  /** the portal is signed in as another account (portalSub) than HR's: end HR's session only and sign in again */
+  onAccountMismatch?: (portalSub: string) => void | Promise<void>;
 }
 
 export default function FigbloomBar({ email, onSignOut, onAccountMismatch }: Props) {
@@ -35,7 +35,6 @@ export default function FigbloomBar({ email, onSignOut, onAccountMismatch }: Pro
 
   useEffect(() => {
     document.documentElement.classList.add('figbloom-bar-on');
-    loadBarScript();
     return () => document.documentElement.classList.remove('figbloom-bar-on');
   }, []);
 
@@ -59,19 +58,26 @@ export default function FigbloomBar({ email, onSignOut, onAccountMismatch }: Pro
     return () => document.removeEventListener('figbloom-bar-sign-out', signOut);
   }, [onSignOut]);
 
+  // Another account in the portal. The listener goes on before the bar's script is loaded (it may fire as soon as it
+  // runs), and the script waits for HR's own account, so the comparison is always against it.
   const currentSub = context?.sub ?? null;
   useEffect(() => {
-    if (!onAccountMismatch) return;
+    if (!context) return;
     const mismatch = (event: Event) => {
+      if (!onAccountMismatch) return;
       const detail = (event as CustomEvent<AccountMismatch>).detail;
-      // only HR's own account, once per tab for a while, never on the console: otherwise the bar's own handling
-      if (!shouldSwitchAccount({ detail, currentSub, consoleHost: isConsoleHost() })) return;
+      // only HR's own account, a pair not handled in this tab lately, never the console; otherwise not cancelled, so
+      // the bar shows its own notice
+      const portalSub = switchTarget({ detail, currentSub, consoleHost: isConsoleHost() });
+      if (!portalSub || !currentSub) return;
+      noteAccountSwitch(portalSub, currentSub);
       event.preventDefault();
-      void onAccountMismatch();
+      void onAccountMismatch(portalSub);
     };
     document.addEventListener(ACCOUNT_MISMATCH_EVENT, mismatch);
+    loadBarScript();
     return () => document.removeEventListener(ACCOUNT_MISMATCH_EVENT, mismatch);
-  }, [onAccountMismatch, currentSub]);
+  }, [context, currentSub, onAccountMismatch]);
 
   const fallback = [
     createElement('a', { key: 'home', href: `${portalUrl()}/home` }, 'Figbloom home'),

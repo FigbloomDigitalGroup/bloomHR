@@ -33,6 +33,9 @@ const POOLS: Record<FigbloomPool, { domain?: string; clientId?: string; callback
   },
 };
 
+/** Forgets a sign-in round trip that was started and never came back (so the next one is fresh). */
+export const clearFigbloomSignInState = (): void => sessionStorage.removeItem(STORAGE_KEY);
+
 export const figbloomSignInEnabled = (): boolean => import.meta.env.VITE_FIGBLOOM_SIGN_IN === 'on';
 
 function config(pool: FigbloomPool) {
