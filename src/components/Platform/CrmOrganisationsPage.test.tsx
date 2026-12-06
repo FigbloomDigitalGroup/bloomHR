@@ -15,9 +15,20 @@ const api = vi.hoisted(() => ({
   created: [] as NewCrmOrganisation[],
   createError: null as Error | null,
   detail: null as CrmOrganisation | null,
+  hrEnabled: [] as string[],
+  hrError: null as Error | null,
+  adminsInvited: 1,
+  hrReads: [] as string[],
+  hrAnswers: [] as (import('../../lib/platformOrgHr').OrgHr | Error)[],
+  detailWait: null as Promise<void> | null,
+  // held answers, for the tests where requests overlap
+  listWait: null as Promise<void> | null,
+  enableWait: null as Promise<void> | null,
+  statusWait: null as Promise<void> | null,
+  statusNull: false,
 }));
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ default: toast }));
 vi.mock('../../lib/platformRoles', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/platformRoles')>()),
@@ -25,17 +36,38 @@ vi.mock('../../lib/platformRoles', async (importOriginal) => ({
 }));
 vi.mock('../../lib/platformCrm', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/platformCrm')>()),
-  listCrmOrganisations: () => {
+  listCrmOrganisations: async () => {
     api.listCalls += 1;
     const error = api.listErrors.shift();
-    return error ? Promise.reject(error) : Promise.resolve({ organizations: api.organisations, truncated: false, platform: api.platform });
+    const organizations = api.organisations;
+    if (api.listCalls > 1 && api.listWait) await api.listWait;
+    if (error) throw error;
+    return { organizations, truncated: false, platform: api.platform };
   },
-  getCrmOrganisation: (id: string) => (api.detail && api.detail.id === id ? Promise.resolve(api.detail) : Promise.reject(new Error('no'))),
-  setCrmOrganisationStatus: (id: string, action: string, reason: string) => {
+  getCrmOrganisation: async (id: string) => {
+    if (api.detailWait) await api.detailWait;
+    if (api.detail && api.detail.id === id) return api.detail;
+    throw new Error('no');
+  },
+  getCrmHr: (tenant: string) => {
+    api.hrReads.push(tenant);
+    const next = api.hrAnswers.shift();
+    if (!next) return Promise.resolve({ state: 'enabling', module_status: 'active', hr_tenant_id: null });
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+  },
+  enableCrmHr: async (tenant: string) => {
+    api.hrEnabled.push(tenant);
+    if (api.enableWait) await api.enableWait;
+    if (api.hrError) throw api.hrError;
+    return { hr: { state: 'enabling', module_status: 'active', hr_tenant_id: null }, admins_invited: api.adminsInvited };
+  },
+  setCrmOrganisationStatus: async (id: string, action: string, reason: string) => {
     api.decisions.push([id, action, reason]);
-    if (api.decisionError) return Promise.reject(api.decisionError);
+    if (api.statusWait) await api.statusWait;
+    if (api.decisionError) throw api.decisionError;
+    if (api.statusNull) return null;
     const to = action === 'suspend' ? 'suspended' : 'active';
-    return Promise.resolve({ organization_id: id, status: to, status_reason: reason.trim() || null });
+    return { organization_id: id, status: to, status_reason: reason.trim() || null };
   },
   createCrmOrganisation: (input: NewCrmOrganisation) => {
     api.created.push(input);
@@ -74,6 +106,17 @@ beforeEach(() => {
   api.created = [];
   api.createError = null;
   api.detail = null;
+  api.hrEnabled = [];
+  api.hrError = null;
+  api.adminsInvited = 1;
+  api.hrReads = [];
+  api.hrAnswers = [];
+  api.detailWait = null;
+  api.listWait = null;
+  api.enableWait = null;
+  api.statusWait = null;
+  api.statusNull = false;
+  toast.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
 });
@@ -115,7 +158,7 @@ describe('the CRM organisations page', () => {
     renderPage();
     await rowOf('Figbloom');
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);
-    expect(headers).toEqual(['Organisation', 'Slug', 'Status', 'Admin', 'Members', 'Last activity', 'Created', '']);
+    expect(headers).toEqual(['Organisation', 'Slug', 'Status', 'Admin', 'Members', 'HR & Payroll', 'Last activity', 'Created', '']);
   });
 
   it('shows the totals', async () => {
@@ -293,5 +336,206 @@ describe('New organisation', () => {
     fill(dialog, { 'Organisation name': 'Acme', "Admin's name": 'W', "Admin's email": 'w@acme.co.ke' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create organisation' }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe("Figbloom CRM didn't answer. Try again.");
+  });
+});
+
+describe('HR & Payroll per CRM organisation (as on the Accounting page)', () => {
+  const off = { state: 'off' as const, module_status: null, hr_tenant_id: null };
+  const withHr = () => {
+    api.organisations = [
+      organisation('o1', 'Acme Brokers', 'active', { platform_tenant_id: 't-1', hr: off }),
+      organisation('o2', 'Rift Traders', 'active', { platform_tenant_id: 't-2', hr: { state: 'on', module_status: 'active', hr_tenant_id: 'hr-2' } }),
+      organisation('o3', 'Fresh Start', null, { platform_tenant_id: null, hr: null }),
+    ];
+  };
+
+  it('shows Off / On, and nothing for an organisation without a platform account', async () => {
+    withHr();
+    renderPage();
+    expect(within(await rowOf('Acme Brokers')).getByText('Off')).toBeTruthy();
+    expect(within(await rowOf('Rift Traders')).getByText('On')).toBeTruthy();
+    const fresh = await rowOf('Fresh Start');
+    expect(within(fresh).getByText('—', { selector: 'span[title]' })).toBeTruthy();
+    expect(within(fresh).queryByRole('button', { name: /Enable HR/ })).toBeNull();
+  });
+
+  it('an owner enables it after confirming: the platform is asked, the organisation shows Enabling', async () => {
+    withHr();
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable HR & Payroll for Acme Brokers' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Switch HR & Payroll on for Acme Brokers?')).toBeTruthy();
+    expect(within(dialog).getByText(/emails the organisation's admin an invitation/)).toBeTruthy();
+    expect(api.hrEnabled).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enable' }));
+    await waitFor(() => expect(api.hrEnabled).toEqual(['t-1']));
+    expect(within(await rowOf('Acme Brokers')).getByText('Enabling')).toBeTruthy();
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("invites the organisation's admin"));
+  });
+
+  it("shows the refusal and keeps it Off", async () => {
+    withHr();
+    api.hrError = new ApiError('Only an owner or admin can switch HR & Payroll on for an organisation.', 403, 'forbidden');
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable HR & Payroll for Acme Brokers' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Enable' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only an owner or admin can switch HR & Payroll on for an organisation.'));
+    expect(within(await rowOf('Acme Brokers')).getByText('Off')).toBeTruthy();
+  });
+
+  it('support and viewers see the state but no Enable', async () => {
+    for (const role of ['support', 'viewer'] as const) {
+      withHr();
+      api.role = role;
+      renderPage();
+      expect(within(await rowOf('Acme Brokers')).getByText('Off')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Enable HR/ })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('without the platform: no Enable', async () => {
+    withHr();
+    api.platform = { ok: false, code: 'platform_not_connected', message: 'Not connected' };
+    renderPage();
+    await rowOf('Acme Brokers');
+    expect(screen.queryByRole('button', { name: /Enable HR/ })).toBeNull();
+  });
+
+  it('the details show it too', async () => {
+    withHr();
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rift Traders' }));
+    const details = await screen.findByRole('dialog');
+    expect(within(details).getByText('HR & Payroll')).toBeTruthy();
+    expect(within(details).getByText('On')).toBeTruthy();
+  });
+
+  const enableFigbloom = async () => {
+    const buttons = await screen.findAllByRole('button', { name: 'Enable HR & Payroll for Acme Brokers' });
+    fireEvent.click(buttons[buttons.length - 1]);
+    const dialogs = await screen.findAllByRole('dialog');
+    fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'Enable' }));
+    await waitFor(() => expect(api.hrEnabled).toEqual(['t-1']));
+  };
+
+  it('no admin sent (CRM gave none, or was down): a warning to use Invite admin, not the usual message', async () => {
+    withHr();
+    api.adminsInvited = 0;
+    renderPage();
+    await enableFigbloom();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('no admin was invited'), expect.anything()));
+    expect(toast.mock.calls[0][0]).toMatch(/Use Invite admin/);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(within(await rowOf('Acme Brokers')).getByText('Enabling')).toBeTruthy();
+  });
+
+  it('no Enable for an organisation that is not active (suspended), though its state shows', async () => {
+    api.organisations = [
+      organisation('o1', 'Paused Ltd', 'suspended', { platform_tenant_id: 't-1', hr: off }),
+      organisation('o2', 'Rift Traders', 'suspended', { platform_tenant_id: 't-2', hr: { state: 'on', module_status: 'active', hr_tenant_id: 'hr-2' } }),
+    ];
+    renderPage();
+    expect(within(await rowOf('Paused Ltd')).getByText('Off')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Enable HR/ })).toBeNull();
+    // once On, Invite admin still works
+    expect(screen.getByRole('button', { name: 'Invite an HR admin for Rift Traders' })).toBeTruthy();
+  });
+
+  it("a details answer asked for before Enable can't bring Off (and Enable) back", async () => {
+    withHr();
+    let release!: () => void;
+    api.detailWait = new Promise<void>((r) => (release = r));
+    api.detail = organisation('o1', 'Acme Brokers', 'active', { platform_tenant_id: 't-1', hr: off });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Acme Brokers' }));
+    await enableFigbloom();
+    const details = screen.getAllByRole('dialog')[0];
+    await waitFor(() => expect(within(details).getByText('Enabling')).toBeTruthy());
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(details).getByText('Enabling')).toBeTruthy();
+    expect(within(details).queryByRole('button', { name: /Enable HR/ })).toBeNull();
+    expect(api.hrEnabled).toEqual(['t-1']);
+  });
+
+  it('while Enabling, asks about that organisation only, keeps asking after a failure, and updates the open details', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      withHr();
+      renderPage();
+      await enableFigbloom();
+      fireEvent.click(await screen.findByRole('button', { name: 'Acme Brokers' }));
+      api.hrAnswers = [new Error('platform down'), { state: 'on', module_status: 'active', hr_tenant_id: 'hr-1' }];
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waitFor(() => expect(api.hrReads).toEqual(['t-1']));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waitFor(() => expect(api.hrReads).toEqual(['t-1', 't-1']));
+      const details = screen.getAllByRole('dialog')[0];
+      await waitFor(() => expect(within(details).getByText('On')).toBeTruthy());
+      expect(within(await rowOf('Acme Brokers')).getByText('On')).toBeTruthy();
+      // the whole list was read once, at the start
+      expect(api.listCalls).toBe(1);
+      // nothing Enabling any more: no more asking
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(api.hrReads).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const held = () => {
+    let release!: () => void;
+    const wait = new Promise<void>((r) => (release = r));
+    return { wait, release };
+  };
+  const suspendCrmOther = async () => {
+    fireEvent.click(within(await rowOf('Rift Traders')).getByText('Suspend'));
+    const dialogs = await screen.findAllByRole('dialog');
+    const dialog = dialogs[dialogs.length - 1];
+    fireEvent.change(within(dialog).getByLabelText(/Why\?/), { target: { value: 'Unpaid' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Suspend' }));
+  };
+
+  it("a list read that overlaps an Enable is still shown, with the Enable's state put back over it", async () => {
+    withHr();
+    const enabling = held();
+    const listing = held();
+    api.enableWait = enabling.wait;
+    api.listWait = listing.wait;
+    api.statusNull = true; // the platform's answer has no organisation: the page reads the list again
+    renderPage();
+    await enableFigbloom();
+    // while the Enable is in flight, a status change makes the page read the list again
+    await suspendCrmOther();
+    await waitFor(() => expect(api.listCalls).toBe(2));
+    enabling.release();
+    await new Promise((r) => setTimeout(r, 20));
+    listing.release();
+    // the list shows (not the loader for good), and the organisation stays Enabling though the list said Off
+    expect(within(await rowOf('Acme Brokers')).getByText('Enabling')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Enable HR & Payroll for Acme Brokers/ })).toBeNull();
+  });
+
+  it('a status change keeps the HR states learnt while it was being saved', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      withHr();
+      renderPage();
+      await enableFigbloom();
+      const saving = held();
+      api.statusWait = saving.wait;
+      await suspendCrmOther();
+      await waitFor(() => expect(api.decisions).toHaveLength(1));
+      // meanwhile the check finds HR on
+      api.hrAnswers = [{ state: 'on', module_status: 'active', hr_tenant_id: 'hr-1' }];
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waitFor(() => expect(within(screen.getAllByRole('button', { name: 'Acme Brokers' })[0].closest('tr') as HTMLElement).getByText('On')).toBeTruthy());
+      saving.release();
+      await waitFor(() => expect(within(screen.getAllByRole('button', { name: 'Rift Traders' })[0].closest('tr') as HTMLElement).getByText('Suspended')).toBeTruthy());
+      expect(within(screen.getAllByRole('button', { name: 'Acme Brokers' })[0].closest('tr') as HTMLElement).getByText('On')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

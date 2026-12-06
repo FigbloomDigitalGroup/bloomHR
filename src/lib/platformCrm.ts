@@ -1,10 +1,12 @@
 import { ApiError, apiRequest, type ApiFieldError } from './adminApi';
+import { enableOrgHr, getOrgHr, type OrgHr } from './platformOrgHr';
 
 // Figbloom CRM's organisations in the console (/platform/crm/organizations, ERP/CRM_PLATFORM_CONTRACT.md 3). CRM's own
 // summaries (admin, members, invitations, leads, open deals, companies, last activity: counts only, never deal values or
 // customer data) joined by bloomHR's backend (platform_crm_routes.js) to the platform's status for each organisation.
 // Figbloom staff create organisations here (through CRM); suspending and reactivating are decided on the Figbloom
 // platform, as for Fleet, and CRM applies them. Nothing to approve: CRM registers new organisations as active.
+// HR & Payroll per organisation (Off / Enabling / On, with Enable), as on the Accounting organisations page.
 
 export type CrmAction = 'suspend' | 'reactivate';
 
@@ -49,6 +51,10 @@ export interface CrmOrganisation {
   /** the platform's decision; null until registered */
   status: string | null;
   status_reason: string | null;
+  /** the platform's account (tenant) for it, linked to CRM, where HR & Payroll is switched on; null until registered */
+  platform_tenant_id?: string | null;
+  /** HR & Payroll for it; null without a platform account */
+  hr?: OrgHr | null;
 }
 
 export interface CrmOrganisationsList {
@@ -173,3 +179,12 @@ export async function getCrmOrganisation(id: string): Promise<CrmOrganisation> {
   if (!result?.organization?.id) throw new Error('Figbloom CRM sent something the console does not understand.');
   return result.organization;
 }
+
+/**
+ * Switches HR & Payroll on for a CRM organisation (its platform account). Returns its HR state now and how many admins
+ * were sent for HR to invite (0: CRM gave none, or didn't answer).
+ */
+export const enableCrmHr = (platformTenantId: string) => enableOrgHr('crm', platformTenantId);
+
+/** One organisation's HR state now (its platform account), to follow it while it is Enabling. */
+export const getCrmHr = (platformTenantId: string) => getOrgHr('crm', platformTenantId);

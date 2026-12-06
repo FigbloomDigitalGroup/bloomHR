@@ -5,10 +5,11 @@ import { Button, Card, Modal, PageHeader, SearchInput, StatusPill, TableScroll }
 import type { StatusTone } from '../UI';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import ConsoleStatRow, { ConsoleStat } from './ConsoleStat';
+import { useOrganisationHr } from './useOrganisationHr';
 import { myPlatformRole, roleCan, type PlatformRole } from '../../lib/platformRoles';
 import {
-  CRM_STATUSES, CRM_STATUS_LABELS, MAX_CRM_REASON, createCrmOrganisation, crmActions, crmProblem, crmTotals, fieldErrorsByPath,
-  filterOrganisations, getCrmOrganisation, listCrmOrganisations, registered, setCrmOrganisationStatus, statusOf,
+  CRM_STATUSES, CRM_STATUS_LABELS, MAX_CRM_REASON, createCrmOrganisation, crmActions, crmProblem, crmTotals, enableCrmHr, fieldErrorsByPath,
+  filterOrganisations, getCrmHr, getCrmOrganisation, listCrmOrganisations, registered, setCrmOrganisationStatus, statusOf,
   type CrmAction, type CrmOrganisation, type CrmOrganisationsList, type CrmProblem,
 } from '../../lib/platformCrm';
 
@@ -19,6 +20,14 @@ import {
 // only suspended (with a reason) or reactivated, on the Figbloom platform, which tells CRM. Creating, suspending and
 // reactivating are Owner/Admin (approve_companies); every console role sees the list. An organisation opens a detail
 // panel. A new organisation can't be suspended until CRM has registered it with the platform (within a minute).
+// HR & Payroll per organisation: Off / Enabling / On, with Enable for Owner/Admin on an active organisation, as on the
+// Accounting organisations page (useOrganisationHr); Figbloom HR then sets up the company and invites the
+// organisation's admin (its first Management member in CRM).
+
+const CRM_HR_EXPLAIN =
+  'Figbloom HR sets up an HR company for this organisation (or finds the one it already has for it), links it and ' +
+  "emails the organisation's admin an invitation to it. Nothing in Figbloom CRM changes. Recorded on the Figbloom " +
+  'platform with your email.';
 
 const TONES: Record<string, StatusTone> = {
   active: 'success', suspended: 'neutral', inactive: 'neutral', pending: 'warning', rejected: 'danger', unregistered: 'neutral',
@@ -81,14 +90,21 @@ export default function CrmOrganisationsPage() {
     void myPlatformRole().then(setRole);
   }, []);
 
+  const { mark, withLatestHr, latestHrOf, hrCell: hrCellOf } = useOrganisationHr<CrmOrganisation, Load>({
+    load, setLoad, setViewing, getHr: getCrmHr, enable: enableCrmHr, product: 'Figbloom CRM', explain: CRM_HR_EXPLAIN,
+  });
+
   const fetchOrganisations = useCallback(async () => {
+    const at = mark();
     setLoad(null);
     try {
-      setLoad(await listCrmOrganisations());
+      const fresh = await listCrmOrganisations();
+      // never dropped: HR states learnt while it was being read are put back over it
+      setLoad({ ...fresh, organizations: withLatestHr(fresh.organizations, at) });
     } catch (err) {
       setLoad({ problem: crmProblem(err), message: err instanceof Error ? err.message : 'Could not load the CRM organisations.' });
     }
-  }, []);
+  }, [mark, withLatestHr]);
 
   useEffect(() => {
     if (allowed) void fetchOrganisations();
@@ -102,13 +118,17 @@ export default function CrmOrganisationsPage() {
   const canManage = roleCan(role, 'approve_companies');
 
   const actionsFor = (o: CrmOrganisation) => (platformOk && canManage ? crmActions(o) : []);
+  const hrCell = (o: CrmOrganisation, labelled = false) => hrCellOf(o, { canManage, platformOk, labelled });
 
   const view = (o: CrmOrganisation) => {
     setViewing(o);
     if (!o.in_crm || !o.id) return;
-    // the latest counts; the row's are shown meanwhile, and kept if CRM doesn't answer
+    // the latest counts; the row's are shown meanwhile, and kept if CRM doesn't answer (with any HR state learnt since put back over it)
+    const at = mark();
     getCrmOrganisation(o.id).then(
-      (fresh) => setViewing((v) => (v && v.id === fresh.id ? fresh : v)),
+      (fresh) => {
+        setViewing((v) => (v && v.id === fresh.id ? latestHrOf(fresh, at) : v));
+      },
       () => {}
     );
   };
@@ -130,12 +150,13 @@ export default function CrmOrganisationsPage() {
       toast.success(`${acting.organisation.name}: ${label.toLowerCase()}. Figbloom CRM applies it within a minute.`);
       setActing(null);
       if (updated) {
-        setLoad({
-          ...list,
-          organizations: list.organizations.map((o) =>
+        // the list as it is now (HR states may have changed meanwhile), with the new status
+        setLoad((l) => (l && 'organizations' in l ? {
+          ...l,
+          organizations: l.organizations.map((o) =>
             o.organization_id === updated.organization_id ? { ...o, status: updated.status, status_reason: updated.status_reason } : o
           ),
-        });
+        } : l));
       } else await fetchOrganisations();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'The organisation was not changed.');
@@ -278,6 +299,7 @@ export default function CrmOrganisationsPage() {
                   <th className="py-1 pr-3 font-medium">Status</th>
                   <th className="py-1 pr-3 font-medium">Admin</th>
                   <th className="py-1 pr-3 font-medium text-right">Members</th>
+                  <th className="py-1 pr-3 font-medium">HR &amp; Payroll</th>
                   <th className="py-1 pr-3 font-medium">Last activity</th>
                   <th className="py-1 pr-3 font-medium">Created</th>
                   <th />
@@ -303,6 +325,7 @@ export default function CrmOrganisationsPage() {
                         {o.admin_email ?? (o.admin_name ? null : '—')}
                       </td>
                       <td className="py-1.5 pr-3 text-right text-ink tabular-nums">{num(o.active_members)}</td>
+                      <td className="py-1.5 pr-3">{hrCell(o)}</td>
                       <td className="py-1.5 pr-3 text-muted-foreground whitespace-nowrap">{moment(o.last_activity_at)}</td>
                       <td className="py-1.5 pr-3 text-muted-foreground whitespace-nowrap">{day(o.created_at)}</td>
                       <td className="py-1.5 text-right whitespace-nowrap">
@@ -342,6 +365,7 @@ export default function CrmOrganisationsPage() {
               <Detail label="Leads">{num(viewing.leads)}</Detail>
               <Detail label="Open deals">{num(viewing.open_deals)}</Detail>
               <Detail label="Companies">{num(viewing.companies)}</Detail>
+              <Detail label="HR & Payroll">{hrCell(viewing)}</Detail>
               <Detail label="Last activity">{moment(viewing.last_activity_at)}</Detail>
               <Detail label="Created">{day(viewing.created_at)}</Detail>
               <Detail label="Status in CRM">{viewing.crm_status ? CRM_STATUS_LABELS[viewing.crm_status] ?? viewing.crm_status : '—'}</Detail>

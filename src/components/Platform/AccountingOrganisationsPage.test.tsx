@@ -23,6 +23,11 @@ const api = vi.hoisted(() => ({
   hrReads: [] as string[],
   hrAnswers: [] as (import('../../lib/platformAccounting').AccountingHr | Error)[],
   detailWait: null as Promise<void> | null,
+  // held answers, for the tests where requests overlap
+  listWait: null as Promise<void> | null,
+  enableWait: null as Promise<void> | null,
+  statusWait: null as Promise<void> | null,
+  statusNull: false,
 }));
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
@@ -33,10 +38,13 @@ vi.mock('../../lib/platformRoles', async (importOriginal) => ({
 }));
 vi.mock('../../lib/platformAccounting', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/platformAccounting')>()),
-  listAccountingOrganisations: () => {
+  listAccountingOrganisations: async () => {
     api.listCalls += 1;
     const error = api.listErrors.shift();
-    return error ? Promise.reject(error) : Promise.resolve({ organizations: api.organisations, truncated: false, platform: api.platform });
+    const organizations = api.organisations;
+    if (api.listCalls > 1 && api.listWait) await api.listWait;
+    if (error) throw error;
+    return { organizations, truncated: false, platform: api.platform };
   },
   getAccountingOrganisation: async (id: string) => {
     if (api.detailWait) await api.detailWait;
@@ -49,16 +57,19 @@ vi.mock('../../lib/platformAccounting', async (importOriginal) => ({
     if (!next) return Promise.resolve({ state: 'enabling', module_status: 'active', hr_tenant_id: null });
     return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
   },
-  setAccountingOrganisationStatus: (id: string, action: string, reason: string) => {
+  setAccountingOrganisationStatus: async (id: string, action: string, reason: string) => {
     api.decisions.push([id, action, reason]);
-    if (api.decisionError) return Promise.reject(api.decisionError);
+    if (api.statusWait) await api.statusWait;
+    if (api.decisionError) throw api.decisionError;
+    if (api.statusNull) return null;
     const to = action === 'suspend' ? 'suspended' : 'active';
-    return Promise.resolve({ organization_id: id, status: to, status_reason: reason.trim() || null });
+    return { organization_id: id, status: to, status_reason: reason.trim() || null };
   },
-  enableAccountingHr: (tenant: string) => {
+  enableAccountingHr: async (tenant: string) => {
     api.hrEnabled.push(tenant);
-    if (api.hrError) return Promise.reject(api.hrError);
-    return Promise.resolve({ hr: { state: 'enabling', module_status: 'active', hr_tenant_id: null }, admins_invited: api.adminsInvited });
+    if (api.enableWait) await api.enableWait;
+    if (api.hrError) throw api.hrError;
+    return { hr: { state: 'enabling', module_status: 'active', hr_tenant_id: null }, admins_invited: api.adminsInvited };
   },
   createAccountingOrganisation: (input: NewAccountingOrganisation) => {
     api.created.push(input);
@@ -109,6 +120,10 @@ beforeEach(() => {
   api.hrReads = [];
   api.hrAnswers = [];
   api.detailWait = null;
+  api.listWait = null;
+  api.enableWait = null;
+  api.statusWait = null;
+  api.statusNull = false;
   toast.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
@@ -476,6 +491,61 @@ describe('HR & Payroll per Accounting organisation (as for Fleet companies)', ()
       // nothing Enabling any more: no more asking
       await vi.advanceTimersByTimeAsync(30_000);
       expect(api.hrReads).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const held = () => {
+    let release!: () => void;
+    const wait = new Promise<void>((r) => (release = r));
+    return { wait, release };
+  };
+  const suspendAccountingOther = async () => {
+    fireEvent.click(within(await rowOf('Kiruti Farms LTD')).getByText('Suspend'));
+    const dialogs = await screen.findAllByRole('dialog');
+    const dialog = dialogs[dialogs.length - 1];
+    fireEvent.change(within(dialog).getByLabelText(/Why\?/), { target: { value: 'Unpaid' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Suspend' }));
+  };
+
+  it("a list read that overlaps an Enable is still shown, with the Enable's state put back over it", async () => {
+    withHr();
+    const enabling = held();
+    const listing = held();
+    api.enableWait = enabling.wait;
+    api.listWait = listing.wait;
+    api.statusNull = true; // the platform's answer has no organisation: the page reads the list again
+    renderPage();
+    await enableFigbloom();
+    // while the Enable is in flight, a status change makes the page read the list again
+    await suspendAccountingOther();
+    await waitFor(() => expect(api.listCalls).toBe(2));
+    enabling.release();
+    await new Promise((r) => setTimeout(r, 20));
+    listing.release();
+    // the list shows (not the loader for good), and the organisation stays Enabling though the list said Off
+    expect(within(await rowOf('Figbloom Digital Group')).getByText('Enabling')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Enable HR & Payroll for Figbloom Digital Group/ })).toBeNull();
+  });
+
+  it('a status change keeps the HR states learnt while it was being saved', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      withHr();
+      renderPage();
+      await enableFigbloom();
+      const saving = held();
+      api.statusWait = saving.wait;
+      await suspendAccountingOther();
+      await waitFor(() => expect(api.decisions).toHaveLength(1));
+      // meanwhile the check finds HR on
+      api.hrAnswers = [{ state: 'on', module_status: 'active', hr_tenant_id: 'hr-1' }];
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waitFor(() => expect(within(screen.getAllByRole('button', { name: 'Figbloom Digital Group' })[0].closest('tr') as HTMLElement).getByText('On')).toBeTruthy());
+      saving.release();
+      await waitFor(() => expect(within(screen.getAllByRole('button', { name: 'Kiruti Farms LTD' })[0].closest('tr') as HTMLElement).getByText('Suspended')).toBeTruthy());
+      expect(within(screen.getAllByRole('button', { name: 'Figbloom Digital Group' })[0].closest('tr') as HTMLElement).getByText('On')).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

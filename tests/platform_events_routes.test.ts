@@ -425,6 +425,25 @@ describe('Figbloom Property (property.staff.*, ERP/PROPERTY_HR_CONTRACT.md)', ()
     expect(mod.setupSource({ source: 'console', admins: [{ role: 'school_admin' }] })).toBe('console');
   });
 
+  it('enabledSource and setupSource: a CRM organisation (crm_* admins) is a standalone company (console), never Schools', () => {
+    const crm = [{ email: 'admin@acme.co.ke', name: 'Admin', role: 'crm_admin' }];
+    expect(mod.enabledSource({ module: 'hr', source: 'console', admins: crm })).toBe('console');
+    expect(mod.enabledSource({ module: 'hr', admins: crm })).toBe('console');
+    expect(mod.enabledSource({ module: 'hr', source: 'portal', admins: crm })).toBe('portal');
+    expect(mod.setupSource({ module: 'hr', source: 'console', admins: crm })).toBe('console');
+    expect(mod.setupSource({ module: 'hr', admins: crm })).toBe('console');
+    // the products HR maps still win, as for Accounting
+    expect(mod.enabledSource({ source: 'console', admins: [...crm, { role: 'fleet_owner' }] })).toBe('fleet');
+    expect(mod.enabledSource({ source: 'schools', admins: crm })).toBe('schools');
+    // a role that only looks like it is not CRM's
+    expect(mod.enabledSource({ admins: [{ role: 'crmx_admin' }] })).toBe('schools');
+  });
+
+  it('module.enabled for a CRM organisation, with the profile switch off, passes source console (never schools)', async () => {
+    await deliver(propertyEnabled({ admins: [{ email: 'admin@acme.co.ke', name: 'Admin', role: 'crm_admin' }] }));
+    expect(db.sources).toEqual(['console']);
+  });
+
   it('module.enabled for an Accounting organisation, with the profile switch off, passes source console (never schools)', async () => {
     await deliver(propertyEnabled({ source: 'console', admins: [{ email: 'admin@kiruti.co.ke', name: 'Admin', role: 'accounting_admin' }] }));
     expect(db.sources).toEqual(['console']);

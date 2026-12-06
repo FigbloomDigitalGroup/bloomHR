@@ -43,9 +43,8 @@
 import express from "express";
 import { PLATFORM_TIMEOUT_MS, PlatformError } from "./platform_client.js";
 import { MAX_REASON, callPlatform, callerWith } from "./platform_school_groups_routes.js";
-import { hrState } from "./platform_school_hr_routes.js";
-import { fillHrStates, tenantHr } from "./platform_fleet_routes.js";
-import { realEmail } from "./platform_events_routes.js";
+import { fillHrStates } from "./platform_fleet_routes.js";
+import { addProductHrRoutes, summaryAdmins, tenantHrFields } from "./platform_product_hr.js";
 
 export { MAX_REASON } from "./platform_school_groups_routes.js";
 export const ACCOUNTING_TIMEOUT_MS = 8 * 1000;
@@ -252,25 +251,9 @@ export async function accountingOrganization(id, timeoutMs) {
   return s;
 }
 
-/**
- * The organisation's platform tenant: only one Accounting linked (tenant_module_links accounting). Accounting links its
- * tenant with its own organisation ID as the local ID, whether it registered it (PUT /products/accounting/tenants/
- * {organisation ID}) or the platform made it (PUT /tenants/{id}/links/accounting { local_tenant_id: organisation ID }),
- * so the one linked with the organisation's ID; else the organisation's only tenant with an accounting link.
- */
-function accountingTenant(o, localId) {
-  const tenants = Array.isArray(o?.tenants) ? o.tenants.filter((t) => t && typeof t === "object" && typeof t.id === "string") : [];
-  const accountingLink = (t) => (Array.isArray(t.links) ? t.links.find((l) => l?.module === MODULE && l.local_tenant_id != null) ?? null : null);
-  const linked = tenants.filter((t) => accountingLink(t));
-  return linked.find((t) => localId != null && String(accountingLink(t).local_tenant_id) === localId) ?? (linked.length === 1 ? linked[0] : null);
-}
-
 function toPlatformOrganization(o) {
   const link = Array.isArray(o?.links) ? o.links.find((l) => l?.module === MODULE) ?? null : null;
   const localId = link?.local_organization_id != null ? String(link.local_organization_id) : null;
-  const tenant = accountingTenant(o, localId);
-  const links = Array.isArray(tenant?.links) ? tenant.links.filter((l) => l && typeof l === "object") : [];
-  const modules = Array.isArray(tenant?.modules) ? tenant.modules.filter((m) => m && typeof m === "object") : undefined;
   return {
     id: String(o?.id ?? ""),
     name: String(o?.name ?? ""),
@@ -279,8 +262,9 @@ function toPlatformOrganization(o) {
     owner_email: o?.owner_email ?? null,
     created_at: o?.created_at ?? null,
     local_organization_id: localId,
-    platform_tenant_id: tenant ? tenant.id : null,
-    hr: tenant ? hrState(modules, links) : null,
+    // the tenant Accounting linked (with the organisation's ID as the local ID, whether Accounting registered it or the
+    // platform made it), and its HR state (platform_product_hr.js)
+    ...tenantHrFields(o, MODULE, localId),
   };
 }
 
@@ -408,16 +392,11 @@ export function newOrganizationInput(body) {
  * name, role: accounting_admin }] when it has a real address, else nobody (HR's admins can then be invited from the
  * console's Invite admin, or from HR). Never throws.
  */
-export async function accountingAdmins(organizationId, timeoutMs) {
-  if (!organizationId || !ACCOUNTING_ID_RE.test(organizationId)) return [];
-  try {
-    const s = await accountingOrganization(organizationId, timeoutMs);
-    const email = realEmail(s.admin_email);
-    return email ? [{ email, name: (s.admin_name ?? email).slice(0, 200), role: ACCOUNTING_ADMIN_ROLE }] : [];
-  } catch (err) {
-    console.warn(TAG, "the organisation's admin couldn't be read from Accounting:", err?.code || err?.message || err);
-    return [];
-  }
+export function accountingAdmins(organizationId, timeoutMs) {
+  return summaryAdmins({
+    organizationId, idRe: ACCOUNTING_ID_RE, readSummary: (id) => accountingOrganization(id, timeoutMs), role: ACCOUNTING_ADMIN_ROLE, tag: TAG,
+    product: "Accounting",
+  });
 }
 
 function send(res, err) {
@@ -429,16 +408,6 @@ function send(res, err) {
   }
   console.error(TAG, err?.message || err);
   return res.status(500).json({ error: { code: "server_error", message: "Something went wrong. Try again." } });
-}
-
-const notAccounting = () =>
-  new PlatformError(404, "not_an_accounting_organization", "That platform account isn't a Figbloom Accounting organisation.");
-
-/** The :id of an /hr route: a platform tenant's ID, or 400 invalid_tenant_id. */
-function tenantParam(req) {
-  const id = String(req.params.id || "");
-  if (!UUID_RE.test(id)) throw new PlatformError(400, "invalid_tenant_id", "That is not an Accounting organisation's platform ID.");
-  return id;
 }
 
 const platformNote = (p) => (p.ok ? { ok: true } : { ok: false, code: p.code, message: p.message });
@@ -567,68 +536,14 @@ export function createAccountingRouter({
     }
   });
 
-  // GET /api/platform/accounting/hr/:tenantId -> { organization: { platform_tenant_id, hr } }. Permission: view. One
-  // organisation's HR state, for the page to follow while it is Enabling (rather than reading the whole list again).
-  router.get("/hr/:id", async (req, res) => {
-    try {
-      await callerWith(req, "view", "Your console role can't see Accounting organisations.");
-      const id = tenantParam(req);
-      const now = await tenantHr(id, platformTimeoutMs);
-      if (!now.parts.links.some((l) => l.module === MODULE && l.local_tenant_id)) throw notAccounting();
-      res.json({ organization: { platform_tenant_id: id, hr: now.hr } });
-    } catch (err) {
-      send(res, err);
-    }
-  });
-
+  // GET /api/platform/accounting/hr/:tenantId -> { organization: { platform_tenant_id, hr } }. Permission: view.
   // POST /api/platform/accounting/hr/:tenantId/enable -> { organization: { platform_tenant_id, hr, admins_invited } }.
-  // Permission: approve_companies (Owner, Admin). :tenantId is the platform's tenant for the organisation: one of an
-  // Accounting organisation's tenants on the platform, linked to Accounting. The organisation must be active on the
-  // platform (409 organization_not_active otherwise). Switches the hr module on for it on the platform (recorded as
-  // console:<your email>), with the organisation's administrator from Accounting (accountingAdmins(), by the
-  // organisation's own ID); HR then sets up and links the company and invites them. admins_invited: how many admins
-  // were sent (0: Accounting gave none, or didn't answer; staff then use Invite admin). Already on: nothing is changed
-  // (admins_invited 0).
-  router.post("/hr/:id/enable", async (req, res) => {
-    try {
-      const caller = await callerWith(req, "approve_companies", "Only an owner or admin can switch HR & Payroll on for an organisation.");
-      const id = tenantParam(req);
-      if (!caller.email) throw new PlatformError(400, "no_actor_email", "Your login has no email to record this under.");
-
-      // the Accounting organisation this tenant is, and its platform status
-      const { organizations } = await platformAccountingOrganizations(platformTimeoutMs);
-      const org = organizations.find((o) => o.platform_tenant_id === id);
-      if (!org) throw notAccounting();
-      if (org.status !== "active") {
-        throw new PlatformError(409, "organization_not_active", `HR & Payroll can only be switched on for an active organisation (this one is ${org.status || "not active"}).`);
-      }
-
-      const before = await tenantHr(id, platformTimeoutMs);
-      const link = before.parts.links.find((l) => l.module === MODULE && l.local_tenant_id);
-      if (!link) throw notAccounting();
-      if (before.hr.state === "on") return res.json({ organization: { platform_tenant_id: id, hr: before.hr, admins_invited: 0 } });
-      // Accounting's organisation ID: the organisation's own link, which Accounting also uses as its tenant link's local ID
-      const organizationId = org.local_organization_id ?? String(link.local_tenant_id);
-      if (org.local_organization_id && String(link.local_tenant_id) !== org.local_organization_id) {
-        console.warn(TAG, "tenant", id, "is linked to Accounting as", link.local_tenant_id, "but its organisation as", org.local_organization_id);
-      }
-
-      // HR invites whoever is listed here (passed on in platform.module.enabled)
-      const admins = await accountingAdmins(organizationId, timeoutMs);
-      await callPlatform("PUT", `/tenants/${encodeURIComponent(id)}/modules/hr`, { status: "active", admins, actor_email: caller.email }, platformTimeoutMs);
-      let hr;
-      try {
-        hr = (await tenantHr(id, platformTimeoutMs)).hr;
-      } catch {
-        hr = { state: "enabling", module_status: "active", hr_tenant_id: null };
-      }
-      // switched on; HR links its company shortly
-      if (hr.state === "off" || hr.state === "unknown") hr = { ...hr, state: "enabling" };
-      console.log(TAG, "HR switched on for", id, "admins invited", admins.length);
-      res.json({ organization: { platform_tenant_id: id, hr, admins_invited: admins.length } });
-    } catch (err) {
-      send(res, err);
-    }
+  // Permission: approve_companies, an active organisation only, with the organisation's administrator from Accounting
+  // (accountingAdmins(), by the organisation's own ID). See platform_product_hr.js.
+  addProductHrRoutes(router, {
+    module: MODULE, product: "Figbloom Accounting", noun: "an Accounting organisation", notFoundCode: "not_an_accounting_organization",
+    viewDenied: "Your console role can't see Accounting organisations.", tag: TAG, send, platformTimeoutMs,
+    organizations: platformAccountingOrganizations, admins: (id) => accountingAdmins(id, timeoutMs),
   });
 
   return router;
