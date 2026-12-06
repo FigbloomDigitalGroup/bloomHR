@@ -30,7 +30,9 @@ import { loadStaySignedIn } from './lib/mfaApi';
 import { isHiddenModule } from './lib/hiddenModules';
 import { usesStaffPortal } from './lib/routeModules';
 import { isConsoleHost } from './lib/console';
-import { autoSignInReturn, clearReturnPath, noteAutoAttempt, signedInLandsOnItsOwn, takeReturnPath } from './lib/figbloomAutoSignIn';
+import {
+  autoSignInReturn, clearReturnPath, noteAutoAttempt, signedInLandsOnItsOwn, switchToPortalAccount, takeReturnPath,
+} from './lib/figbloomAutoSignIn';
 import { startFigbloomSignIn } from './lib/figbloomSignIn';
 import FigbloomBar from './components/Layout/FigbloomBar';
 import { figbloomBarEnabled, syncPrerenderCookie } from './lib/figbloomBar';
@@ -656,6 +658,24 @@ function WorkspaceApp() {
     window.location.assign(then);
   }, [clearAllTimers]);
 
+  // The portal is signed in as another Figbloom account than HR's session (the bar's figbloom-bar-account-mismatch,
+  // lib/figbloomAutoSignIn.ts): end only HR's session (not the portal's), then the silent Figbloom sign-in, which comes
+  // back as the portal's account on this same page
+  const handleAccountMismatch = useCallback(async () => {
+    setAutoSigningIn(true);
+    clearAllTimers();
+    sessionStorage.removeItem('isMFAProcess');
+    sessionStorage.removeItem('mfaCompleted');
+    localStorage.removeItem('selectedTown');
+    try {
+      await switchToPortalAccount({ signOutLocal: () => supabase.auth.signOut({ scope: 'local' }), start: startFigbloomSignIn });
+    } catch (err) {
+      console.error('[figbloom-account-switch] could not start:', err instanceof Error ? err.message : 'unknown error');
+      setAutoSigningIn(false);
+      navigate('/login', { replace: true });
+    }
+  }, [clearAllTimers, navigate]);
+
   // the prerender cookie follows the bar's switch (deleted when it is off), so HR's pages answer as before when off
   useEffect(() => {
     syncPrerenderCookie(figbloomBarEnabled());
@@ -1136,7 +1156,7 @@ function WorkspaceApp() {
                   </CompanyGate></CompanyStatusGate>
                 ) : (
                   <CompanyStatusGate userId={session.user.id}><CompanyGate userId={session.user.id}>
-                  {figbloomBarEnabled() && <FigbloomBar email={user.email} onSignOut={handleBarSignOut} />}
+                  {figbloomBarEnabled() && <FigbloomBar email={user.email} onSignOut={handleBarSignOut} onAccountMismatch={handleAccountMismatch} />}
                   <div className="flex flex-col min-h-screen bg-page">
                     <div className="relative flex flex-1 min-h-0 w-full overflow-x-hidden">
                       <Sidebar
