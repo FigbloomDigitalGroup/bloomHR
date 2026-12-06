@@ -14,6 +14,9 @@ vi.mock('../../lib/adminApi', () => ({
   },
 }));
 
+const consoleHost = vi.hoisted(() => ({ on: false }));
+vi.mock('../../lib/console', () => ({ isConsoleHost: () => consoleHost.on }));
+
 import FigbloomBar from './FigbloomBar';
 
 const SUB = '9f1c0c3e-1d2b-4c5a-8e7f-001122334455';
@@ -87,3 +90,80 @@ describe('FigbloomBar', () => {
     expect(document.documentElement.classList.contains('figbloom-bar-on')).toBe(false);
   });
 });
+
+describe('another account in the portal (figbloom-bar-account-mismatch)', () => {
+  const PORTAL = '33333333-3333-4333-8333-333333333333';
+  const mismatch = (detail: Record<string, unknown>) => {
+    const event = new CustomEvent('figbloom-bar-account-mismatch', { detail, cancelable: true });
+    document.dispatchEvent(event);
+    return event;
+  };
+  const showWith = (onAccountMismatch = vi.fn()) => {
+    const r = render(
+      <MemoryRouter initialEntries={['/payroll']}>
+        <FigbloomBar email="jane@acme.example" onSignOut={vi.fn()} onAccountMismatch={onAccountMismatch} />
+      </MemoryRouter>,
+    );
+    return { onAccountMismatch, ...r };
+  };
+  beforeEach(() => {
+    vi.stubEnv('VITE_FIGBLOOM_BAR', 'on');
+    vi.stubEnv('VITE_FIGBLOOM_SIGN_IN', 'on');
+    consoleHost.on = false;
+    sessionStorage.clear();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("HR's own account in productSub: HR takes the event and switches", async () => {
+    const { container, onAccountMismatch } = showWith();
+    await waitFor(() => expect(container.querySelector('figbloom-bar')?.getAttribute('user-sub')).toBe(SUB));
+    const event = mismatch({ portalSub: PORTAL, productSub: SUB });
+    expect(event.defaultPrevented).toBe(true);
+    expect(onAccountMismatch).toHaveBeenCalledWith(PORTAL);
+    // the same pair again in this tab (another page load): left to the bar
+    expect(mismatch({ portalSub: PORTAL, productSub: SUB }).defaultPrevented).toBe(false);
+    expect(onAccountMismatch).toHaveBeenCalledTimes(1);
+  });
+  it("the listener is on before the bar's script is added, so an event fired at once is never missed", async () => {
+    const seen: boolean[] = [];
+    const observer = new MutationObserver(() => {
+      if (document.head.querySelector('script[src*="/bar/v1/bar.js"]') && !seen.length) {
+        seen.push(mismatch({ portalSub: PORTAL, productSub: SUB }).defaultPrevented);
+      }
+    });
+    observer.observe(document.head, { childList: true });
+    const { onAccountMismatch } = showWith();
+    await waitFor(() => expect(seen).toEqual([true]));
+    observer.disconnect();
+    expect(onAccountMismatch).toHaveBeenCalledWith(PORTAL);
+  });
+  it('a no-op with the bar or auto sign-in switched off', async () => {
+    vi.stubEnv('VITE_FIGBLOOM_SIGN_IN', '');
+    const { container, onAccountMismatch } = showWith();
+    await waitFor(() => expect(container.querySelector('figbloom-bar')).not.toBeNull());
+    expect(mismatch({ portalSub: PORTAL, productSub: SUB }).defaultPrevented).toBe(false);
+    expect(onAccountMismatch).not.toHaveBeenCalled();
+  });
+  it('another productSub: ignored (the bar does its own thing)', async () => {
+    const { container, onAccountMismatch } = showWith();
+    await waitFor(() => expect(container.querySelector('figbloom-bar')).not.toBeNull());
+    const event = mismatch({ portalSub: PORTAL, productSub: 'not-hrs-account' });
+    expect(event.defaultPrevented).toBe(false);
+    expect(onAccountMismatch).not.toHaveBeenCalled();
+  });
+  it('no loop: right after a switch in this tab, the next one is left to the bar', async () => {
+    sessionStorage.setItem(`hr:figbloom-account-switch:${PORTAL}:${SUB}`, String(Date.now()));
+    const { container, onAccountMismatch } = showWith();
+    await waitFor(() => expect(container.querySelector('figbloom-bar')).not.toBeNull());
+    expect(mismatch({ portalSub: PORTAL, productSub: SUB }).defaultPrevented).toBe(false);
+    expect(onAccountMismatch).not.toHaveBeenCalled();
+  });
+  it('the console: never', async () => {
+    consoleHost.on = true;
+    const { container, onAccountMismatch } = showWith();
+    await waitFor(() => expect(container.querySelector('figbloom-bar')).not.toBeNull());
+    expect(mismatch({ portalSub: PORTAL, productSub: SUB }).defaultPrevented).toBe(false);
+    expect(onAccountMismatch).not.toHaveBeenCalled();
+  });
+});
+

@@ -116,3 +116,103 @@ export function takeReturnPath(storage: Storage = sessionStorage, now = Date.now
  * Figbloom callback runs the usual next step itself (checks, two-step code, landing) once the session exists.
  */
 export const signedInLandsOnItsOwn = (pathname: string): boolean => pathname === '/auth/figbloom';
+
+// ---- switching accounts (the bar's figbloom-bar-account-mismatch)
+//
+// HR keeps its own session, so someone who arrives from the portal as account A while HR still has account B's
+// session would stay B. The bar sees it (its portal session's sub differs from the user-sub HR gave it) and fires
+// `figbloom-bar-account-mismatch` on document, detail { portalSub, productSub }, cancelable (at most once per page
+// load, and once per 10 minutes per account pair in a tab).
+//
+// HR takes it (preventDefault) only when, at that moment: the bar and auto sign-in are on, it isn't the console,
+// productSub is HR's own Figbloom account, portalSub is another one, and this tab hasn't handled this pair in the last
+// SWITCH_COOLDOWN_MS (checked BEFORE preventDefault: otherwise the bar's own notice shows). Then (App, after
+// switchToPortalAccount's server check, figbloom_bar_routes.js POST /can-switch) only if the portal's account can
+// actually sign in to HR: HR ends ONLY its own session (no portal sign-out), forgets any earlier sign-in state, and
+// starts the same silent sign-in (prompt=none). The Figbloom session is the portal's, so the person comes back as A, on
+// the same page. If the portal's account can't get into HR, HR keeps the current session and says so.
+//
+// The listener is in place before the bar's script is loaded (FigbloomBar.tsx), so an event it fires at once is
+// never missed.
+
+export const ACCOUNT_MISMATCH_EVENT = 'figbloom-bar-account-mismatch';
+export const SWITCH_COOLDOWN_MS = 10 * 60 * 1000;
+const SWITCH_KEY = 'hr:figbloom-account-switch';
+const pairKey = (portalSub: string, productSub: string) => `${SWITCH_KEY}:${portalSub}:${productSub}`;
+
+export interface AccountMismatch {
+  portalSub?: unknown;
+  productSub?: unknown;
+}
+
+export interface SwitchContext {
+  detail: AccountMismatch | null | undefined;
+  /** HR's Figbloom account for the signed-in login (what HR gave the bar as user-sub) */
+  currentSub: string | null | undefined;
+  consoleHost: boolean;
+  enabled?: boolean;
+  storage?: Storage;
+  now?: number;
+}
+
+/** The portal's account HR should switch to now, or null (see above). Doesn't note anything. */
+export function switchTarget(ctx: SwitchContext): string | null {
+  const { detail, currentSub, consoleHost, enabled = autoSignInEnabled(), storage = sessionStorage, now = Date.now() } = ctx;
+  if (!enabled || consoleHost || !currentSub) return null;
+  const portalSub = typeof detail?.portalSub === 'string' ? detail.portalSub : '';
+  if (detail?.productSub !== currentSub || !portalSub || portalSub === currentSub) return null;
+  const at = Number(storage.getItem(pairKey(portalSub, currentSub)));
+  if (Number.isFinite(at) && at > 0 && now - at >= 0 && now - at < SWITCH_COOLDOWN_MS) return null;
+  return portalSub;
+}
+
+/** Whether HR should switch to the portal's account now. */
+export const shouldSwitchAccount = (ctx: SwitchContext): boolean => switchTarget(ctx) !== null;
+
+/** Notes that this tab handled this account pair (before anything else happens). */
+export const noteAccountSwitch = (portalSub: string, productSub: string, storage: Storage = sessionStorage, now = Date.now()) =>
+  storage.setItem(pairKey(portalSub, productSub), String(now));
+
+export interface SwitchSteps {
+  portalSub: string;
+  /** the server's word: can that Figbloom account sign in to HR at all (POST /api/figbloom-bar/can-switch) */
+  canSwitch: (portalSub: string) => Promise<boolean>;
+  /** ends HR's own session only (Supabase, this browser): never the portal's */
+  signOutLocal: () => Promise<unknown>;
+  /** forgets a sign-in round trip that never came back (lib/figbloomSignIn.ts clearFigbloomSignInState) */
+  clearSignInState?: () => void;
+  /** the customers-pool sign-in (lib/figbloomSignIn.ts startFigbloomSignIn) */
+  start: (pool: 'customers', next: null, options: { auto: true; returnTo: string }) => Promise<void>;
+  location?: { pathname: string; search: string; hash: string; origin: string };
+  storage?: Storage;
+}
+
+/**
+ * The switch: asks the server first. "kept": the server said the portal's account can't sign in to HR; "unknown": the
+ * check didn't answer (network, 5xx, the route off). Either way nothing changes. Otherwise forgets every earlier
+ * sign-in state, ends HR's session only, notes the tab's automatic try (so its pause holds if this one fails), and
+ * starts the silent sign-in back to this page ("switching"). Rejects only when the sign-in can't start.
+ */
+export async function switchToPortalAccount(steps: SwitchSteps): Promise<'kept' | 'unknown' | 'switching'> {
+  const { portalSub, canSwitch, signOutLocal, clearSignInState, start, location = window.location, storage = sessionStorage } = steps;
+  let ok: boolean;
+  try {
+    ok = await canSwitch(portalSub);
+  } catch (error) {
+    console.error('[figbloom-account-switch] check:', error instanceof Error ? error.message : 'unknown error');
+    return 'unknown';
+  }
+  if (!ok) return 'kept';
+  const here = safeReturnPath(`${location.pathname}${location.search}${location.hash}`, location.origin) ?? '/';
+  clearReturnPath(storage);
+  clearAutoAttempt(storage);
+  clearSignInState?.();
+  try {
+    await signOutLocal();
+  } catch (error) {
+    console.error('[figbloom-account-switch] HR sign-out:', error instanceof Error ? error.message : 'unknown error');
+  }
+  noteAutoAttempt(storage);
+  await start('customers', null, { auto: true, returnTo: here });
+  return 'switching';
+}
