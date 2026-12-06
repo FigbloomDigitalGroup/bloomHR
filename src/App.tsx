@@ -681,6 +681,8 @@ function WorkspaceApp() {
       });
       if (outcome === 'kept') {
         toast("You're signed in to Figbloom with another account, which can't open this HR company. You're still signed in here.", { duration: 6000 });
+      } else if (outcome === 'unknown') {
+        toast("We couldn't check the other Figbloom account. You're still signed in here.", { duration: 6000 });
       }
     } catch (err) {
       console.error('[figbloom-account-switch] could not start:', err instanceof Error ? err.message : 'unknown error');

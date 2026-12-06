@@ -84,17 +84,18 @@ describe('switchToPortalAccount()', () => {
     expect(s.canSwitch).toHaveBeenCalledWith(A);
     expect(s.start).toHaveBeenCalledWith('customers', null, { auto: true, returnTo: '/payroll?figbloom_company=c1' });
     expect(sessionStorage.getItem('hr:figbloom-return')).toBeNull();
-    expect(sessionStorage.getItem('hr:figbloom-auto-sign-in')).toBeNull();
+    // the earlier mark was cleared, and this try is noted so the tab's pause holds if it fails
+    expect(Number(sessionStorage.getItem('hr:figbloom-auto-sign-in'))).toBeGreaterThan(0);
   });
   it("the portal's account can't sign in to HR: HR's session is kept, nothing else happens", async () => {
     const { s, order } = steps({ canSwitch: vi.fn(async () => false) });
     expect(await switchToPortalAccount(s)).toBe('kept');
     expect(order).toEqual([]);
   });
-  it('the check failing counts as "can\'t": the session is kept', async () => {
+  it('the check not answering (network, 5xx, the route off): "unknown", the session is kept', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { s, order } = steps({ canSwitch: vi.fn(async () => { throw new Error('offline'); }) });
-    expect(await switchToPortalAccount(s)).toBe('kept');
+    expect(await switchToPortalAccount(s)).toBe('unknown');
     expect(order).toEqual([]);
   });
   it('a failed local sign-out is logged and the sign-in still starts', async () => {

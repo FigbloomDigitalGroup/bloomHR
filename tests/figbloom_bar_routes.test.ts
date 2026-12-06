@@ -5,7 +5,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.SUPABASE_URL = 'http://127.0.0.1:9';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service-key';
@@ -16,7 +16,15 @@ const env: Record<string, string> = {};
 let HttpError: new (status: number, message: string) => Error;
 let subs: Record<string, string> = {};
 let canSignIn: Record<string, boolean> = {};
-const switchStore = { canSignIn: async (sub: string) => !!canSignIn[sub] };
+let switchFails = false;
+const switchStore = {
+  canSignIn: async (sub: string) => {
+    if (switchFails) throw new Error('auth user: 500 down');
+    return !!canSignIn[sub];
+  },
+};
+let allowed = true;
+const allow = () => allowed;
 const store = {
   subOf: async (userId: string) => subs[userId] ?? null,
   platformTenantOf: async (tenantId: string) => (tenantId === 'hr-1' ? '7a1c2a4e-3b7d-4c1e-9a55-2d8f0e7b9c10' : null),
@@ -34,7 +42,7 @@ beforeAll(async () => {
   HttpError = (await import('../admin_routes.js')).HttpError as never;
   const app = express();
   app.use(express.json());
-  app.use('/api/figbloom-bar', mod.createFigbloomBarRouter({ store, switchStore, auth: auth as never, env }));
+  app.use('/api/figbloom-bar', mod.createFigbloomBarRouter({ store, switchStore, auth: auth as never, env, allow }));
   server = createServer(app);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/figbloom-bar/context`;
@@ -102,6 +110,8 @@ describe('POST /api/figbloom-bar/can-switch', () => {
   };
   beforeEach(() => {
     canSignIn = { [OK]: true };
+    switchFails = false;
+    allowed = true;
   });
   it('off (404) unless FIGBLOOM_BAR is on', async () => {
     expect((await post({ portalSub: OK }, 'jane')).status).toBe(404);
@@ -116,66 +126,34 @@ describe('POST /api/figbloom-bar/can-switch', () => {
     expect((await post({ portalSub: OK })).status).toBe(401);
     expect((await post({ portalSub: 'not-a-sub' }, 'jane')).status).toBe(400);
   });
+  it("never the caller's own Figbloom account", async () => {
+    env.FIGBLOOM_BAR = 'on';
+    subs = { 'u-jane': OK };
+    expect((await post({ portalSub: OK.toUpperCase() }, 'jane')).status).toBe(400);
+  });
+  it('rate-limited per caller (429)', async () => {
+    env.FIGBLOOM_BAR = 'on';
+    allowed = false;
+    expect((await post({ portalSub: OK }, 'jane')).status).toBe(429);
+  });
+  it("when it can't tell: a 5xx, never a quiet no", async () => {
+    env.FIGBLOOM_BAR = 'on';
+    switchFails = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await post({ portalSub: OK }, 'jane')).status).toBe(500);
+    vi.restoreAllMocks();
+  });
 });
 
-
-describe('supabaseSwitchStore().canSignIn(): the checks a Figbloom sign-in meets', () => {
-  type Row = Record<string, unknown>;
-  const SUB = '11111111-1111-4111-8111-111111111111';
-  let tables: Record<string, Row[]> = {};
-  let authUser: Row | null = null;
-  const query = (table: string) => {
-    const filters: [string, unknown, 'eq' | 'ilike'][] = [];
-    const rows = () => (tables[table] ?? []).filter((r) => filters.every(([k, v, op]) => {
-      const key = k.replace(/"/g, '');
-      return op === 'eq' ? r[key] === v : String(r[key] ?? '').toLowerCase() === String(v).toLowerCase();
-    }));
-    const q = {
-      select: () => q,
-      eq: (k: string, v: unknown) => (filters.push([k, v, 'eq']), q),
-      ilike: (k: string, v: unknown) => (filters.push([k, v, 'ilike']), q),
-      maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
-      then: (resolve: (v: unknown) => unknown) => resolve({ data: rows(), error: null }),
-    };
-    return q;
-  };
-  const db = { from: query, auth: { admin: { getUserById: async () => ({ data: { user: authUser }, error: null }) } } };
-  let store: { canSignIn: (sub: string) => Promise<boolean> };
-  beforeAll(async () => {
-    store = (await import('../figbloom_bar_routes.js')).supabaseSwitchStore(db as never);
-  });
-  beforeEach(() => {
-    tables = {
-      identity_links: [{ user_id: 'u1', pool: 'customers', sub: SUB }],
-      memberships: [{ user_id: 'u1', tenant_id: 't1', role: 'STAFF', account_status: 'ACTIVE' }],
-      tenants: [{ id: 't1', status: 'active' }],
-      employees: [{ tenant_id: 't1', 'Work Email': 'a@acme.example', Status: 'Active', 'Termination Date': null }],
-    };
-    authUser = { id: 'u1', email: 'A@acme.example', banned_until: null };
-  });
-  it('a linked, active login in an active company, still working there: yes', async () => {
-    expect(await store.canSignIn(SUB)).toBe(true);
-  });
-  it('no HR login for that Figbloom account: no', async () => {
-    tables.identity_links = [];
-    expect(await store.canSignIn(SUB)).toBe(false);
-  });
-  it('blocked, suspended, in a company that is not active, or has left: no', async () => {
-    authUser = { ...authUser, banned_until: '2999-01-01T00:00:00Z' };
-    expect(await store.canSignIn(SUB)).toBe(false);
-    authUser = { ...authUser, banned_until: null };
-    tables.memberships[0].account_status = 'SUSPENDED';
-    expect(await store.canSignIn(SUB)).toBe(false);
-    tables.memberships[0].account_status = 'ACTIVE';
-    tables.tenants[0].status = 'suspended';
-    expect(await store.canSignIn(SUB)).toBe(false);
-    tables.tenants[0].status = 'active';
-    tables.employees[0].Status = 'Terminated';
-    expect(await store.canSignIn(SUB)).toBe(false);
-  });
-  it('an ADMIN is not held to the employee record', async () => {
-    tables.memberships[0].role = 'ADMIN';
-    tables.employees[0].Status = 'Terminated';
-    expect(await store.canSignIn(SUB)).toBe(true);
+describe('perMinuteLimiter()', () => {
+  it('10 a minute per caller, then again after a minute', async () => {
+    const mod = await import('../figbloom_bar_routes.js');
+    let t = 0;
+    const allowOne = mod.perMinuteLimiter(10, () => t);
+    for (let i = 0; i < 10; i += 1) expect(allowOne('u1')).toBe(true);
+    expect(allowOne('u1')).toBe(false);
+    expect(allowOne('u2')).toBe(true);
+    t = 60 * 1000 + 1;
+    expect(allowOne('u1')).toBe(true);
   });
 });

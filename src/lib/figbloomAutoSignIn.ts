@@ -188,18 +188,19 @@ export interface SwitchSteps {
 }
 
 /**
- * The switch: asks the server first; when the portal's account can't sign in to HR, resolves "kept" and changes
- * nothing. Otherwise forgets every earlier sign-in state, ends HR's session only, and starts the silent sign-in back
- * to this page ("switching"). Rejects only when the sign-in can't start.
+ * The switch: asks the server first. "kept": the server said the portal's account can't sign in to HR; "unknown": the
+ * check didn't answer (network, 5xx, the route off). Either way nothing changes. Otherwise forgets every earlier
+ * sign-in state, ends HR's session only, notes the tab's automatic try (so its pause holds if this one fails), and
+ * starts the silent sign-in back to this page ("switching"). Rejects only when the sign-in can't start.
  */
-export async function switchToPortalAccount(steps: SwitchSteps): Promise<'kept' | 'switching'> {
+export async function switchToPortalAccount(steps: SwitchSteps): Promise<'kept' | 'unknown' | 'switching'> {
   const { portalSub, canSwitch, signOutLocal, clearSignInState, start, location = window.location, storage = sessionStorage } = steps;
-  let ok = false;
+  let ok: boolean;
   try {
     ok = await canSwitch(portalSub);
   } catch (error) {
     console.error('[figbloom-account-switch] check:', error instanceof Error ? error.message : 'unknown error');
-    ok = false;
+    return 'unknown';
   }
   if (!ok) return 'kept';
   const here = safeReturnPath(`${location.pathname}${location.search}${location.hash}`, location.origin) ?? '/';
@@ -211,6 +212,7 @@ export async function switchToPortalAccount(steps: SwitchSteps): Promise<'kept' 
   } catch (error) {
     console.error('[figbloom-account-switch] HR sign-out:', error instanceof Error ? error.message : 'unknown error');
   }
+  noteAutoAttempt(storage);
   await start('customers', null, { auto: true, returnTo: here });
   return 'switching';
 }
