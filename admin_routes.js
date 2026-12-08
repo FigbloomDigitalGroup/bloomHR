@@ -198,7 +198,13 @@ async function syncProfile(userId, role, accountStatus, tenantId, companyRoleId)
   const row = { user_id: userId, tenant_id: tenantId, role, account_status: accountStatus };
   if (companyRoleId !== undefined) row.company_role_id = companyRoleId;
   const { error } = await admin.from("memberships").upsert(row, { onConflict: "user_id,tenant_id" });
-  if (error) throw error;
+  if (error) throw lastAdminRefusal(error) || error;
+}
+
+// The database never lets a platform-linked company lose its last active administrator (migration 20261208200000,
+// serialised with the platform's company Admin changes): that refusal is a 409 the person can act on.
+function lastAdminRefusal(error) {
+  return error?.hint === "last_admin" ? new HttpError(409, error.message) : null;
 }
 
 // True when the person is an active member of some company other than `tenantId`: suspending them in one
@@ -545,7 +551,7 @@ router.delete(
     await loadTenantProfile(req.params.id, caller);
     // Leave this company; the login itself goes only when it belongs to no other company.
     const { error: leaveError } = await admin.from("memberships").delete().eq("user_id", req.params.id).eq("tenant_id", caller.tenantId);
-    if (leaveError) throw leaveError;
+    if (leaveError) throw lastAdminRefusal(leaveError) || leaveError;
     const { data: remaining, error: remainingError } = await admin.from("memberships").select("tenant_id").eq("user_id", req.params.id);
     if (remainingError) throw remainingError;
     if (remaining.length === 0) {
