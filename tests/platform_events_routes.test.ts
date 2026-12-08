@@ -531,3 +531,33 @@ describe('the outbox (hr.employee.left)', () => {
     expect(mod.retryable(new Error('network'))).toBe(true);
   });
 });
+
+describe('platform.member.changed (company Admins)', () => {
+  const calls: Row[] = [];
+  const memberStore = { memberChanged: async (a: Row) => (calls.push(a), { outcome: a.isAdmin ? 'promoted' : 'demoted' }) } as never;
+  const ev = (data: Row) => ({ type: 'platform.member.changed', platform_tenant_id: PT, data });
+  beforeEach(() => { calls.length = 0; });
+
+  it('is ignored while PLATFORM_COMPANY_ADMINS is off', async () => {
+    expect(await mod.applyEvent(ev({ user_sub: 'u1', is_admin: true }), { store: memberStore, platform: null as never, env: {} })).toMatch(/ignored/);
+    expect(calls).toEqual([]);
+  });
+  it('passes is_admin for Owners and company Admins, ignoring role and unknown fields', async () => {
+    const env = { PLATFORM_COMPANY_ADMINS: 'on' };
+    expect(await mod.applyEvent(ev({ user_sub: 'u1', email: ' A@B.example ', is_admin: true, is_owner: true, role: 'owner', extra: 1 }), { store: memberStore, platform: null as never, env }))
+      .toBe('company admin: promoted');
+    expect(await mod.applyEvent(ev({ user_sub: 'u2', is_admin: false, role: 'member' }), { store: memberStore, platform: null as never, env })).toBe('not a company admin: demoted');
+    // a removed member is never made an admin; a role alone never makes one
+    await mod.applyEvent(ev({ user_sub: 'u3', is_admin: true, status: 'removed' }), { store: memberStore, platform: null as never, env });
+    await mod.applyEvent(ev({ user_sub: 'u4', role: 'admin' }), { store: memberStore, platform: null as never, env });
+    expect(calls).toEqual([
+      { platformTenantId: PT, sub: 'u1', email: 'a@b.example', isAdmin: true },
+      { platformTenantId: PT, sub: 'u2', email: null, isAdmin: false },
+      { platformTenantId: PT, sub: 'u3', email: null, isAdmin: false },
+      { platformTenantId: PT, sub: 'u4', email: null, isAdmin: false },
+    ]);
+  });
+  it('refuses an event naming nobody', async () => {
+    await expect(mod.applyEvent(ev({ is_admin: true }), { store: memberStore, platform: null as never, env: { PLATFORM_COMPANY_ADMINS: 'on' } })).rejects.toMatchObject({ status: 400 });
+  });
+});
