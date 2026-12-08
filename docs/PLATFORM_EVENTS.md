@@ -270,13 +270,16 @@ Three parts, each off until its setting is on, so merging changes nothing. Every
   `signup`, `console`, `payment`, or none, taken as `console`) is a standalone HR company, remembered as that source,
   with the plain "Company admin" leave chain. The logo is not copied yet.
 - **Company Admins** (`PLATFORM_COMPANY_ADMINS`, server; migration `20261208100000_platform_company_admins.sql`):
-  `platform.member.changed` with `is_admin: true` (an Owner or company Admin, an admin in every product the company
-  has) makes the person's login in the HR company (found by their Figbloom account, never by email) ADMIN, marked
-  `memberships.admin_from_platform` with the role it had before. With no login there yet, an ADMIN invitation is
-  queued once for the event's email; the login made from it is marked too. `is_admin: false` (or `status: removed`)
-  takes back only a marked ADMIN, to the role before (STAFF for an invited one), and drops an unsent company-admin
-  invitation; an ADMIN given in HR (a Product admin) stays, and the company's last active ADMIN is never taken back.
-  Changing a marked login's role in HR makes it HR's own (the mark is cleared). `role` and unknown fields are ignored.
+  `platform.member.changed` with `is_admin: true` and `status: "active"` (an Owner or company Admin, an admin in every
+  product the company has) makes the person's active login in the HR company (found by their Figbloom account, never by
+  email) ADMIN, marked `memberships.admin_from_platform` with the role it had before. With no login there yet, an ADMIN
+  invitation is queued once for the event's email (upgrading any queued non-ADMIN invitation in place); the login made
+  from a sent/sending company-admin invitation (or switch-on `owner`/`admin` invitation) is marked too. `is_admin: false`
+  (or any non-`active` status, such as `suspended` or `removed`) takes back only a marked ADMIN, to the role before
+  (STAFF for an invited one), revokes pending company-admin invitations and drops queued ones; an ADMIN given in HR
+  (a Product admin) stays, and the company's last active ADMIN is never taken back. Changing a marked login's role or
+  company role in HR makes it HR's own (the mark is cleared). `role` and unknown fields are ignored. Promotions,
+  demotions and invitations are recorded in `audit_log`.
   The members report sends a marked ADMIN as `is_admin: false`, so the platform doesn't take it for a Product admin.
   The platform must also deliver `platform.member.changed` to HR (subscribed on the platform side).
 - **The Figbloom bar** (`VITE_FIGBLOOM_BAR` in the web build and `FIGBLOOM_BAR` on the API;

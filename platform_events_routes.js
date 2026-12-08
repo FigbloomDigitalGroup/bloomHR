@@ -312,15 +312,15 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
   const data = event.data && typeof event.data === "object" ? event.data : {};
 
   if (type === MEMBER_CHANGED) {
-    // only is_admin counts here (role and anything else are ignored); a missing is_admin is "not a company admin"
+    // only is_admin and status === "active" count here (role and anything else are ignored); a missing is_admin or non-active status is "not a company admin"
     const sub = typeof data.user_sub === "string" ? data.user_sub.trim() : "";
     const email = typeof data.email === "string" ? data.email.trim().toLowerCase() : "";
-    if (!sub && !email) throw bad("data.user_sub is missing");
+    if (!sub) throw bad("data.user_sub is missing");
     if (sub.length > 200 || email.length > 254) throw bad("data.user_sub or data.email is too long");
-    const isAdmin = data.is_admin === true && data.status !== "removed";
-    const r = await store.memberChanged({ platformTenantId, sub: sub || null, email: email || null, isAdmin });
+    const isAdmin = data.is_admin === true && data.status === "active";
+    const r = await store.memberChanged({ platformTenantId, sub, email: email || null, isAdmin });
     const outcome = typeof r?.outcome === "string" ? r.outcome : "unknown";
-    console.log(TAG, type, platformTenantId, sub || "-", isAdmin ? "admin" : "not admin", outcome);
+    console.log(TAG, type, platformTenantId, sub, isAdmin ? "admin" : "not admin", outcome);
     return `${isAdmin ? "company admin" : "not a company admin"}: ${outcome}`;
   }
 
@@ -331,7 +331,9 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
     const name = tenantName || (typeof profile?.legal_name === "string" ? profile.legal_name.trim() : "");
     if (name.length < 2) throw bad("data.tenant.name is missing");
     const admins = (Array.isArray(data.admins) ? data.admins : [])
-      .map((a) => (typeof a?.email === "string" ? { email: a.email.trim().toLowerCase() } : null))
+      .map((a) => (typeof a?.email === "string"
+        ? { email: a.email.trim().toLowerCase(), role: typeof a?.role === "string" ? a.role.trim().toLowerCase() : null }
+        : null))
       .filter((a) => a && EMAIL_RE.test(a.email));
     const slug = typeof data.tenant?.slug === "string" ? data.tenant.slug : null;
     const company = fromProfile

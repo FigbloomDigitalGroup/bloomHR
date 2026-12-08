@@ -249,7 +249,7 @@ describe('platform.module.enabled', () => {
   it('creates the HR company, invites the admins with valid emails, then links it on the platform', async () => {
     const r = await deliver(enabled());
     expect(r.status).toBe(200);
-    expect(db.invites).toEqual([{ email: 'head@hillside.ac.ke' }]);
+    expect(db.invites).toEqual([{ email: 'head@hillside.ac.ke', role: 'school_admin' }]);
     expect(platform.calls).toEqual([
       { method: 'PUT', path: `/tenants/${PT}/links/hr`, body: { local_tenant_id: 'hr-tenant-1', local_slug: 'hillside-primary' } },
     ]);
@@ -542,22 +542,28 @@ describe('platform.member.changed (company Admins)', () => {
     expect(await mod.applyEvent(ev({ user_sub: 'u1', is_admin: true }), { store: memberStore, platform: null as never, env: {} })).toMatch(/ignored/);
     expect(calls).toEqual([]);
   });
-  it('passes is_admin for Owners and company Admins, ignoring role and unknown fields', async () => {
+  it('passes is_admin for active Owners and company Admins, ignoring role and unknown fields', async () => {
     const env = { PLATFORM_COMPANY_ADMINS: 'on' };
-    expect(await mod.applyEvent(ev({ user_sub: 'u1', email: ' A@B.example ', is_admin: true, is_owner: true, role: 'owner', extra: 1 }), { store: memberStore, platform: null as never, env }))
+    expect(await mod.applyEvent(ev({ user_sub: 'u1', email: ' A@B.example ', is_admin: true, is_owner: true, status: 'active', role: 'owner', extra: 1 }), { store: memberStore, platform: null as never, env }))
       .toBe('company admin: promoted');
-    expect(await mod.applyEvent(ev({ user_sub: 'u2', is_admin: false, role: 'member' }), { store: memberStore, platform: null as never, env })).toBe('not a company admin: demoted');
-    // a removed member is never made an admin; a role alone never makes one
+    expect(await mod.applyEvent(ev({ user_sub: 'u2', is_admin: false, status: 'active', role: 'member' }), { store: memberStore, platform: null as never, env })).toBe('not a company admin: demoted');
+    // removed, suspended, or missing status is never made an admin (fail closed); a role alone never makes one
     await mod.applyEvent(ev({ user_sub: 'u3', is_admin: true, status: 'removed' }), { store: memberStore, platform: null as never, env });
-    await mod.applyEvent(ev({ user_sub: 'u4', role: 'admin' }), { store: memberStore, platform: null as never, env });
+    await mod.applyEvent(ev({ user_sub: 'u4', role: 'admin', status: 'active' }), { store: memberStore, platform: null as never, env });
+    await mod.applyEvent(ev({ user_sub: 'u5', is_admin: true, status: 'suspended' }), { store: memberStore, platform: null as never, env });
+    await mod.applyEvent(ev({ user_sub: 'u6', is_admin: true }), { store: memberStore, platform: null as never, env });
     expect(calls).toEqual([
       { platformTenantId: PT, sub: 'u1', email: 'a@b.example', isAdmin: true },
       { platformTenantId: PT, sub: 'u2', email: null, isAdmin: false },
       { platformTenantId: PT, sub: 'u3', email: null, isAdmin: false },
       { platformTenantId: PT, sub: 'u4', email: null, isAdmin: false },
+      { platformTenantId: PT, sub: 'u5', email: null, isAdmin: false },
+      { platformTenantId: PT, sub: 'u6', email: null, isAdmin: false },
     ]);
   });
-  it('refuses an event naming nobody', async () => {
-    await expect(mod.applyEvent(ev({ is_admin: true }), { store: memberStore, platform: null as never, env: { PLATFORM_COMPANY_ADMINS: 'on' } })).rejects.toMatchObject({ status: 400 });
+  it('refuses an event without user_sub (even with email)', async () => {
+    const env = { PLATFORM_COMPANY_ADMINS: 'on' };
+    await expect(mod.applyEvent(ev({ is_admin: true, status: 'active' }), { store: memberStore, platform: null as never, env })).rejects.toMatchObject({ status: 400 });
+    await expect(mod.applyEvent(ev({ email: 'only@b.example', is_admin: true, status: 'active' }), { store: memberStore, platform: null as never, env })).rejects.toMatchObject({ status: 400 });
   });
 });
