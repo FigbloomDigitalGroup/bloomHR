@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ApiError } from '../../lib/adminApi';
-import { supportMe } from '../../lib/platformSupport';
+import { supportMe, type StaffRole } from '../../lib/platformSupport';
 
-// Whether the signed-in staff member is Figbloom Support's admin (Helpdesk decides), asked once per page load.
+// The signed-in staff member's Figbloom Support role (Helpdesk decides), asked once per page load.
 // undefined while asking; { error } when Support isn't set up or they aren't on it.
 
 export interface SupportAccess {
+  /** Helpdesk's role; null from an older Helpdesk (treated as a Support agent) */
+  role: StaffRole | null;
   admin: boolean;
   error: string | null;
   /** Helpdesk's or the console's code: support_not_set_up, NOT_AN_AGENT, DESK_NOT_SET_UP, ... */
@@ -16,10 +18,10 @@ let cached: Promise<SupportAccess> | null = null;
 
 export function supportAccess(): Promise<SupportAccess> {
   cached ??= supportMe().then(
-    (r) => ({ admin: r.supportAdmin === true, error: null, code: null }),
+    (r) => ({ role: r.role ?? null, admin: r.role === 'ADMIN', error: null, code: null }),
     (err: unknown) => {
       cached = null; // asked again next time
-      return { admin: false, error: errorText(err), code: err instanceof ApiError ? err.code ?? null : null };
+      return { role: null, admin: false, error: errorText(err), code: err instanceof ApiError ? err.code ?? null : null };
     }
   );
   return cached;

@@ -36,6 +36,7 @@ export const PRIORITIES = ["LOW", "NORMAL", "HIGH", "URGENT"];
 export const KINDS = ["QUESTION", "PROBLEM", "ACCOUNT_BILLING", "FEEDBACK"];
 export const FEEDBACK_STATUSES = ["NEW", "REVIEWED", "PLANNED", "DECLINED"];
 export const TEAM_ROLES = ["ADMIN", "AGENT", "TECHNICAL"];
+export const SUPPORT_ROLES = ["ADMIN", "AGENT", "TECHNICAL", "VIEWER"];
 export const MAX_MESSAGE = 10_000;
 
 // Helpdesk's own limits (console-handlers.ts), so a bad value is refused here before it travels
@@ -262,17 +263,12 @@ export function createHelpdeskRouter({ timeoutMs = HELPDESK_TIMEOUT_MS } = {}) {
     }
   };
 
-  // GET /me -> { supportAdmin }: whether this staff member is Figbloom Support's admin (Helpdesk lets only the admin
-  // read the SLA settings). Someone not on support gets Helpdesk's 403 NOT_AN_AGENT.
+  // GET /me -> { role }: this staff member's Figbloom Support role, from Helpdesk's badge (ADMIN, AGENT, TECHNICAL,
+  // VIEWER; null from an older Helpdesk that doesn't say). It only chooses which views the console shows: Helpdesk
+  // still enforces the role on every call. Someone not on support gets Helpdesk's 403 NOT_AN_AGENT.
   router.get("/me", route(async (req) => {
-    const who = await staff(req, READ, READ_REFUSED);
-    try {
-      await callHelpdesk("GET", "/sla", who, undefined, timeoutMs);
-      return { supportAdmin: true };
-    } catch (err) {
-      if (err instanceof PlatformError && err.status === 403 && err.code === "FORBIDDEN") return { supportAdmin: false };
-      throw err;
-    }
+    const badge = await callHelpdesk("GET", "/badge", await staff(req, READ, READ_REFUSED), undefined, timeoutMs);
+    return { role: SUPPORT_ROLES.includes(badge.role) ? badge.role : null };
   }));
 
   router.get("/badge", route(async (req) => callHelpdesk("GET", "/badge", await staff(req, READ, READ_REFUSED), undefined, timeoutMs)));

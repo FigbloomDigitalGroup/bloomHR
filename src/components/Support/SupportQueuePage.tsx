@@ -4,7 +4,7 @@ import { Card, PageHeader, SearchInput, StatusPill, TableScroll } from '../UI';
 import type { StatusTone } from '../UI';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import {
-  FEEDBACK_LABELS, FEEDBACK_STATUSES, PRIORITY_LABELS, STATUS_LABELS, SUPPORT_HOME, SUPPORT_VIEWS, listTickets, ticketPath,
+  FEEDBACK_LABELS, FEEDBACK_STATUSES, PRIORITY_LABELS, STATUS_LABELS, SUPPORT_VIEWS, listTickets, supportHome, viewsFor, ticketPath,
   type FeedbackStatus, type TicketPriority, type TicketRow,
 } from '../../lib/platformSupport';
 import { errorText, useSupportAccess } from './useSupport';
@@ -67,8 +67,8 @@ export default function SupportQueuePage() {
     }
   }, [access, load, search]);
 
-  if (!view) return <Navigate to={SUPPORT_HOME} replace />;
   if (access === undefined) return <FigbloomLoader />;
+  if (!view) return <Navigate to={supportHome(access.role)} replace />;
   if (access.error) {
     return (
       <div className="space-y-4">
@@ -77,7 +77,7 @@ export default function SupportQueuePage() {
       </div>
     );
   }
-  if (view.adminOnly && !access.admin) return <Navigate to={SUPPORT_HOME} replace />;
+  if (!viewsFor(access.role).includes(view)) return <Navigate to={supportHome(access.role)} replace />;
 
   const select = 'h-9 rounded-lg border border-border bg-white px-2 text-sm';
   return (

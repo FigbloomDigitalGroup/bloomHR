@@ -29,7 +29,7 @@ import SupportQueuePage from '../Support/SupportQueuePage';
 import SupportTicketPage from '../Support/SupportTicketPage';
 import SupportSettingsPage from '../Support/SupportSettingsPage';
 import { supportAccess } from '../Support/useSupport';
-import { SUPPORT_HOME, SUPPORT_SETTINGS_PATH, SUPPORT_VIEWS, supportBadge } from '../../lib/platformSupport';
+import { SUPPORT_HOME, SUPPORT_SETTINGS_PATH, supportBadge, supportHome, viewsFor, type StaffRole } from '../../lib/platformSupport';
 import { ConsoleBadgesContext, type ConsoleBadge, type ConsoleBadges } from './consoleBadges';
 
 // The Figbloom console (src/lib/console.ts): what App shows on console.figbloom.org instead of the company app. Only
@@ -42,14 +42,15 @@ const HOME = '/platform/overview';
 
 // Figbloom Support (src/components/Support): its queues by concern; Feedback and Settings for the Support admin only
 const SUPPORT_ICONS: Record<string, LucideIcon> = {
-  mine: UserCheck, all: Inbox, problems: Wrench, enquiries: MessageCircleQuestion, billing: CreditCard, feedback: Lightbulb,
+  mine: UserCheck, 'my-problems': UserCheck, all: Inbox, problems: Wrench, enquiries: MessageCircleQuestion, billing: CreditCard, feedback: Lightbulb,
 };
-function supportNav(admin: boolean): ConsoleNavGroup {
+function supportNav(role: StaffRole | null): ConsoleNavGroup {
+  const admin = role === 'ADMIN';
   return {
     product: 'Figbloom Support',
     icon: LifeBuoy,
     items: [
-      ...SUPPORT_VIEWS.filter((v) => admin || !v.adminOnly).map((v) => ({ label: v.label, path: v.path, icon: SUPPORT_ICONS[v.id] ?? Inbox })),
+      ...viewsFor(role).map((v) => ({ label: v.label, path: v.path, icon: SUPPORT_ICONS[v.id] ?? Inbox })),
       ...(admin ? [{ label: 'Support settings', path: SUPPORT_SETTINGS_PATH, icon: Settings2 }] : []),
     ],
   };
@@ -135,8 +136,8 @@ export default function ConsoleApp() {
     );
   }, []);
 
-  // Figbloom Support: whether this person is its admin (Feedback, Settings), and the menu's counts from Helpdesk's badge
-  const [supportAdmin, setSupportAdmin] = useState(false);
+  // Figbloom Support: this person's Helpdesk role (which views they get), and the menu's counts from Helpdesk's badge
+  const [supportRole, setSupportRole] = useState<StaffRole | null>(null);
   useEffect(() => {
     if (!cleared || !access?.admin) return;
     let live = true;
@@ -145,7 +146,9 @@ export default function ConsoleApp() {
       supportBadge().then(
         (b) => {
           if (!live) return;
-          publishBadge('/support/mine', b.mine > 0 ? { count: b.mine, label: `${b.mine} assigned to you` } : null);
+          const mine = b.mine > 0 ? { count: b.mine, label: `${b.mine} assigned to you` } : null;
+          publishBadge('/support/mine', mine);
+          publishBadge('/support/my-problems', mine);
           const waiting = b.newUnassigned + b.overdue;
           publishBadge(SUPPORT_HOME, waiting > 0 ? { count: waiting, label: `${b.newUnassigned} new and unassigned, ${b.overdue} overdue` } : null);
           publishBadge('/support/feedback', b.feedbackNew > 0 ? { count: b.feedbackNew, label: `${b.feedbackNew} new feedback` } : null);
@@ -154,7 +157,7 @@ export default function ConsoleApp() {
       );
     void supportAccess().then((a) => {
       if (!live) return;
-      setSupportAdmin(a.admin);
+      setSupportRole(a.role);
       if (a.error) return;
       void refresh();
       timer = setInterval(() => void refresh(), BADGE_EVERY_MS);
@@ -197,7 +200,7 @@ export default function ConsoleApp() {
 
   return (
     <ConsoleBadgesContext.Provider value={publishBadge}>
-    <ConsoleLayout email={email} role={access.role} badges={badges} onSignOut={() => void signOut()} extraNav={[supportNav(supportAdmin)]}>
+    <ConsoleLayout email={email} role={access.role} badges={badges} onSignOut={() => void signOut()} extraNav={[supportNav(supportRole)]}>
       <Routes>
         <Route path="/platform/overview" element={<OverviewPage />} />
         <Route path="/platform/organisations" element={<OrganisationsPage />} />
@@ -210,7 +213,7 @@ export default function ConsoleApp() {
         <Route path="/platform/accounting/organisations" element={<AccountingOrganisationsPage />} />
         <Route path="/platform/staff" element={<StaffPage currentUserId={session.user.id} />} />
         <Route path="/platform/settings" element={<PlatformSettingsPage />} />
-        <Route path="/support" element={<Navigate to={SUPPORT_HOME} replace />} />
+        <Route path="/support" element={<Navigate to={supportHome(supportRole)} replace />} />
         <Route path="/support/tickets/:number" element={<SupportTicketPage />} />
         <Route path={SUPPORT_SETTINGS_PATH} element={<SupportSettingsPage />} />
         <Route path="/support/:view" element={<SupportQueuePage />} />

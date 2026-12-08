@@ -32,7 +32,7 @@ export default function StaffHelpLink({ compact = false }: { compact?: boolean }
 
   // the page at the moment of the click, not when the header was drawn
   const refresh = (e: MouseEvent<HTMLAnchorElement>) => {
-    e.currentTarget.href = helpUrl(tenant, window.location.href);
+    e.currentTarget.href = helpUrl(tenant, window.location.origin + window.location.pathname);
   };
 
   return (

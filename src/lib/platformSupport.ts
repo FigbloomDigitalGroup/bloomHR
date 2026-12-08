@@ -31,21 +31,48 @@ export interface SupportView {
   kind?: TicketKind;
   /** fixed to the signed-in person's own requests */
   mine?: boolean;
-  adminOnly?: boolean;
+  /** the Helpdesk roles that get this view */
+  roles: StaffRole[];
 }
+const DESK: StaffRole[] = ['ADMIN', 'AGENT', 'VIEWER'];
 export const SUPPORT_VIEWS: SupportView[] = [
-  { id: 'mine', label: 'Assigned to me', path: '/support/mine', mine: true },
-  { id: 'all', label: 'All requests', path: '/support/all' },
-  { id: 'problems', label: 'Technical problems', path: '/support/problems', kind: 'PROBLEM' },
-  { id: 'enquiries', label: 'General enquiries', path: '/support/enquiries', kind: 'QUESTION' },
-  { id: 'billing', label: 'Account and billing', path: '/support/billing', kind: 'ACCOUNT_BILLING' },
-  { id: 'feedback', label: 'Feedback', path: '/support/feedback', kind: 'FEEDBACK', adminOnly: true },
+  // Technical: only the problems handed to them
+  { id: 'my-problems', label: 'Assigned to me', path: '/support/my-problems', kind: 'PROBLEM', mine: true, roles: ['TECHNICAL'] },
+  { id: 'mine', label: 'Assigned to me', path: '/support/mine', mine: true, roles: DESK },
+  { id: 'all', label: 'All requests', path: '/support/all', roles: DESK },
+  { id: 'problems', label: 'Technical problems', path: '/support/problems', kind: 'PROBLEM', roles: DESK },
+  { id: 'enquiries', label: 'General enquiries', path: '/support/enquiries', kind: 'QUESTION', roles: DESK },
+  { id: 'billing', label: 'Account and billing', path: '/support/billing', kind: 'ACCOUNT_BILLING', roles: DESK },
+  { id: 'feedback', label: 'Feedback', path: '/support/feedback', kind: 'FEEDBACK', roles: ['ADMIN'] },
 ];
 
-/** The Support admin's settings (team and SLA). */
-/** Where Support opens, and where a company's requests are listed (?tenantId=). */
+/** Helpdesk's role for the staff member; an older Helpdesk doesn't say, and gets a Support agent's views. */
+export type StaffRole = SupportRole | 'VIEWER';
+export const effectiveRole = (role: StaffRole | null | undefined): StaffRole => role ?? 'AGENT';
+
+export const viewsFor = (role: StaffRole | null | undefined) => SUPPORT_VIEWS.filter((v) => v.roles.includes(effectiveRole(role)));
+
+/** Where Support opens for this role. */
+export const supportHome = (role: StaffRole | null | undefined) => viewsFor(role)[0]?.path ?? '/support/all';
+/** Where a company's requests are listed (?tenantId=). */
 export const SUPPORT_HOME = '/support/all';
+/** The Support admin's settings (team and SLA). */
 export const SUPPORT_SETTINGS_PATH = '/support/settings';
+
+/** What the role may do on a ticket in the console (Helpdesk enforces it again). */
+export function ticketActions(role: StaffRole | null | undefined) {
+  const r = effectiveRole(role);
+  const works = r !== 'VIEWER';
+  return {
+    reply: works,
+    status: works,
+    priority: r === 'ADMIN' || r === 'AGENT',
+    assign: r === 'ADMIN' || r === 'AGENT',
+    /** Technical hands a problem back (unassigns it) */
+    handBack: r === 'TECHNICAL',
+    feedback: r === 'ADMIN',
+  };
+}
 
 /** The page for one ticket; Helpdesk's STAFF_TICKET_URL is https://console.figbloom.org/support/tickets/{number}. */
 export const ticketPath = (n: number) => `/support/tickets/${n}`;
@@ -102,6 +129,7 @@ export interface TicketDetail {
 }
 
 export interface Badge {
+  role?: StaffRole;
   newUnassigned: number;
   overdue: number;
   mine: number;
@@ -150,7 +178,7 @@ export function ticketsQuery(f: TicketFilters): string {
   return s ? `?${s}` : '';
 }
 
-export const supportMe = () => apiRequest<{ supportAdmin: boolean }>('GET', `${BASE}/me`);
+export const supportMe = () => apiRequest<{ role: StaffRole | null }>('GET', `${BASE}/me`);
 export const supportBadge = () => apiRequest<Badge>('GET', `${BASE}/badge`);
 export const listTickets = (f: TicketFilters) =>
   apiRequest<{ tickets: TicketRow[] }>('GET', `${BASE}/tickets${ticketsQuery(f)}`).then((r) => r.tickets ?? []);
@@ -183,9 +211,21 @@ export function supportDuration(minutes: number): string {
 /** The staff portal's Help: Figbloom Helpdesk's Get help form, with the product, the company's platform ID and the page. */
 export const HELP_URL = 'https://erp.figbloom.org/help/new';
 
+/** A page's origin and path only: never its query string or hash (they can hold IDs, tokens or search words). */
+export function pageOnly(page: string): string {
+  if (!page) return '';
+  try {
+    const u = new URL(page);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return '';
+  }
+}
+
 export function helpUrl(platformTenantId: string | null, page: string): string {
   const p = new URLSearchParams({ product: 'hr' });
   if (platformTenantId) p.set('company', platformTenantId);
-  if (page) p.set('page', page);
+  const where = pageOnly(page);
+  if (where) p.set('page', where);
   return `${HELP_URL}?${p.toString()}`;
 }

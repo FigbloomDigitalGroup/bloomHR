@@ -4,11 +4,11 @@ import toast from 'react-hot-toast';
 import { Button, Card, PageHeader, StatusPill } from '../UI';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import {
-  FEEDBACK_LABELS, FEEDBACK_STATUSES, PRIORITIES, PRIORITY_LABELS, ROLE_LABELS, STATUSES, STATUS_LABELS, SUPPORT_VIEWS,
-  addMessage, changeTicket, getTicket,
+  FEEDBACK_LABELS, FEEDBACK_STATUSES, PRIORITIES, PRIORITY_LABELS, ROLE_LABELS, STATUSES, STATUS_LABELS,
+  addMessage, changeTicket, getTicket, ticketActions, viewsFor,
   type FeedbackStatus, type TicketDetail, type TicketPriority, type TicketStatus,
 } from '../../lib/platformSupport';
-import { errorText } from './useSupport';
+import { errorText, useSupportAccess } from './useSupport';
 
 // One Figbloom Support ticket (/support/tickets/:number, Helpdesk's STAFF_TICKET_URL): the conversation with internal
 // notes, a public reply (emailed to the customer) or a note, and status, priority, who works it (handing a problem to
@@ -25,6 +25,7 @@ export default function SupportTicketPage() {
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const access = useSupportAccess();
 
   const load = useCallback(async () => {
     if (number === null) return;
@@ -66,11 +67,12 @@ export default function SupportTicketPage() {
       </div>
     );
   }
-  if (!detail) return <FigbloomLoader />;
+  if (!detail || access === undefined) return <FigbloomLoader />;
 
   const t = detail.ticket;
   const feedback = t.kind === 'FEEDBACK';
-  const view = SUPPORT_VIEWS.find((v) => v.kind === t.kind);
+  const can = ticketActions(access.role);
+  const view = viewsFor(access.role).find((v) => v.kind === t.kind);
   // who it can go to: agents and admins; Technical members only for problems (that escalates it); nobody for feedback
   const assignable = detail.team.filter((m) => m.email && (t.kind === 'PROBLEM' || m.role !== 'TECHNICAL'));
   const select = 'h-9 w-full rounded-lg border border-border bg-white px-2 text-sm';
@@ -95,7 +97,7 @@ export default function SupportTicketPage() {
               <p className="whitespace-pre-wrap text-sm">{m.body}</p>
             </Card>
           ))}
-          <Card>
+          {can.reply && <Card>
             <label htmlFor="support-message" className="mb-1 block text-sm font-medium">Reply or note</label>
             <textarea id="support-message" value={text} onChange={(e) => setText(e.target.value)} maxLength={10000} rows={5}
               className="w-full rounded-lg border border-border p-2 text-sm" />
@@ -103,7 +105,7 @@ export default function SupportTicketPage() {
               <Button variant="secondary" disabled={busy || !text.trim()} onClick={() => void send('NOTE')}>Add internal note</Button>
               {!feedback && <Button disabled={busy || !text.trim()} onClick={() => void send('REPLY')}>Send reply to customer</Button>}
             </div>
-          </Card>
+          </Card>}
         </div>
 
         <div className="space-y-4">
@@ -113,7 +115,7 @@ export default function SupportTicketPage() {
               {feedback ? (
                 <label className="block">
                   <span className="mb-1 block text-xs text-muted-foreground">Feedback status</span>
-                  <select className={select} disabled={busy} value={t.feedbackStatus ?? 'NEW'}
+                  <select className={select} disabled={busy || !can.feedback} value={t.feedbackStatus ?? 'NEW'}
                     onChange={(e) => change({ feedbackStatus: e.target.value as FeedbackStatus }, 'Feedback status changed')}>
                     {FEEDBACK_STATUSES.map((s) => <option key={s} value={s}>{FEEDBACK_LABELS[s]}</option>)}
                   </select>
@@ -122,14 +124,14 @@ export default function SupportTicketPage() {
                 <>
                   <label className="block">
                     <span className="mb-1 block text-xs text-muted-foreground">Status</span>
-                    <select className={select} disabled={busy} value={t.status}
+                    <select className={select} disabled={busy || !can.status} value={t.status}
                       onChange={(e) => change({ status: e.target.value as TicketStatus }, 'Status changed')}>
                       {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
                     </select>
                   </label>
                   <label className="block">
                     <span className="mb-1 block text-xs text-muted-foreground">Priority</span>
-                    <select className={select} disabled={busy} value={t.priority}
+                    <select className={select} disabled={busy || !can.priority} value={t.priority}
                       onChange={(e) => change({ priority: e.target.value as TicketPriority }, 'Priority changed')}>
                       {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>)}
                     </select>
@@ -138,7 +140,7 @@ export default function SupportTicketPage() {
                     <span className="mb-1 block text-xs text-muted-foreground">
                       Assigned to{t.kind === 'PROBLEM' ? ' (a Technical member escalates it)' : ''}
                     </span>
-                    {assignable.length ? (
+                    {can.assign && assignable.length ? (
                       <select className={select} disabled={busy} value=""
                         onChange={(e) => change({ assigneeEmail: e.target.value === '-' ? null : e.target.value }, 'Assignment changed')}>
                         <option value="">{t.assignee?.name ?? 'Nobody'}</option>
@@ -146,7 +148,12 @@ export default function SupportTicketPage() {
                         {assignable.map((m) => <option key={m.email} value={m.email}>{m.name} ({ROLE_LABELS[m.role]})</option>)}
                       </select>
                     ) : (
-                      <span>{t.assignee?.name ?? 'Nobody'}</span>
+                      <span className="flex items-center justify-between gap-2">
+                        <span>{t.assignee?.name ?? 'Nobody'}</span>
+                        {can.handBack && t.assignee && (
+                          <Button variant="secondary" disabled={busy} onClick={() => change({ assigneeEmail: null }, 'Handed back to support')}>Hand back</Button>
+                        )}
+                      </span>
                     )}
                   </label>
                 </>

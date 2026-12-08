@@ -233,10 +233,14 @@ describe('answers', () => {
     expect((await r.json()).error.code).toBe('DESK_NOT_SET_UP');
   });
 
-  it('says whether the caller is the Support admin', async () => {
-    expect(await (await call('own', '/me')).json()).toEqual({ supportAdmin: true });
-    fake.override = () => ({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'Only the Support admin can do that' } } });
-    expect(await (await call('own', '/me')).json()).toEqual({ supportAdmin: false });
+  it("gives the caller's Helpdesk role from the badge, never probing the SLA settings", async () => {
+    fake.override = (_m, url) => (url.endsWith('/badge') ? { status: 200, json: { total: 0, role: 'TECHNICAL' } } : null);
+    expect(await (await call('own', '/me')).json()).toEqual({ role: 'TECHNICAL' });
+    expect(fake.calls.map((c) => c.url)).toEqual(['/help/api/console/badge']);
+    fake.override = (_m, url) => (url.endsWith('/badge') ? { status: 200, json: { total: 0, role: 'ROOT' } } : null);
+    expect(await (await call('own', '/me')).json()).toEqual({ role: null });
+    fake.override = null; // an older Helpdesk: no role
+    expect(await (await call('own', '/me')).json()).toEqual({ role: null });
   });
 
   it.each(['HELPDESK_API_URL', 'HELPDESK_CONSOLE_SECRET'])('without %s: 503 support_not_set_up, and Helpdesk is not called', async (name) => {

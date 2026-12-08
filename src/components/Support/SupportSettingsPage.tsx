@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { Button, Card, PageHeader, TableScroll } from '../UI';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import {
-  PRIORITY_LABELS, ROLE_LABELS, SUPPORT_HOME, SUPPORT_ROLES, getSla, getTeam, setSla, setTeam, supportDuration,
+  PRIORITY_LABELS, ROLE_LABELS, SUPPORT_ROLES, supportHome, getSla, getTeam, setSla, setTeam, supportDuration,
   type SlaRow, type SupportRole, type TeamMember,
 } from '../../lib/platformSupport';
 import { errorText, useSupportAccess } from './useSupport';
@@ -47,7 +47,7 @@ export default function SupportSettingsPage() {
   };
 
   if (access === undefined) return <FigbloomLoader />;
-  if (!access.admin) return <Navigate to={SUPPORT_HOME} replace />;
+  if (!access.admin) return <Navigate to={supportHome(access.role)} replace />;
 
   const editSla = (row: SlaRow) => {
     const first = window.prompt(`${PRIORITY_LABELS[row.priority]}: first reply, in support-hours minutes`, String(row.firstResponseMinutes));
