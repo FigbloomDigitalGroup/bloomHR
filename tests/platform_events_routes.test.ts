@@ -535,7 +535,8 @@ describe('the outbox (hr.employee.left)', () => {
 describe('platform.member.changed (company Admins)', () => {
   const calls: Row[] = [];
   const memberStore = { memberChanged: async (a: Row) => (calls.push(a), { outcome: a.isAdmin ? 'promoted' : 'demoted' }) } as never;
-  const ev = (data: Row) => ({ type: 'platform.member.changed', platform_tenant_id: PT, data });
+  const AT = '2026-12-08T10:00:00.000Z';
+  const ev = (data: Row, extra: Row = { occurred_at: AT }) => ({ type: 'platform.member.changed', platform_tenant_id: PT, data, ...extra });
   beforeEach(() => { calls.length = 0; });
 
   it('is ignored while PLATFORM_COMPANY_ADMINS is off', async () => {
@@ -553,17 +554,25 @@ describe('platform.member.changed (company Admins)', () => {
     await mod.applyEvent(ev({ user_sub: 'u5', is_admin: true, status: 'suspended' }), { store: memberStore, platform: null as never, env });
     await mod.applyEvent(ev({ user_sub: 'u6', is_admin: true }), { store: memberStore, platform: null as never, env });
     expect(calls).toEqual([
-      { platformTenantId: PT, sub: 'u1', email: 'a@b.example', isAdmin: true },
-      { platformTenantId: PT, sub: 'u2', email: null, isAdmin: false },
-      { platformTenantId: PT, sub: 'u3', email: null, isAdmin: false },
-      { platformTenantId: PT, sub: 'u4', email: null, isAdmin: false },
-      { platformTenantId: PT, sub: 'u5', email: null, isAdmin: false },
-      { platformTenantId: PT, sub: 'u6', email: null, isAdmin: false },
+      { platformTenantId: PT, sub: 'u1', email: 'a@b.example', isAdmin: true, occurredAt: AT },
+      { platformTenantId: PT, sub: 'u2', email: null, isAdmin: false, occurredAt: AT },
+      { platformTenantId: PT, sub: 'u3', email: null, isAdmin: false, occurredAt: AT },
+      { platformTenantId: PT, sub: 'u4', email: null, isAdmin: false, occurredAt: AT },
+      { platformTenantId: PT, sub: 'u5', email: null, isAdmin: false, occurredAt: AT },
+      { platformTenantId: PT, sub: 'u6', email: null, isAdmin: false, occurredAt: AT },
     ]);
   });
   it('refuses an event without user_sub (even with email)', async () => {
     const env = { PLATFORM_COMPANY_ADMINS: 'on' };
     await expect(mod.applyEvent(ev({ is_admin: true, status: 'active' }), { store: memberStore, platform: null as never, env })).rejects.toMatchObject({ status: 400 });
     await expect(mod.applyEvent(ev({ email: 'only@b.example', is_admin: true, status: 'active' }), { store: memberStore, platform: null as never, env })).rejects.toMatchObject({ status: 400 });
+  });
+  it('requires occurred_at (events about one person apply in its order)', async () => {
+    const env = { PLATFORM_COMPANY_ADMINS: 'on' };
+    await expect(mod.applyEvent(ev({ user_sub: 'u1', is_admin: true, status: 'active' }, {}), { store: memberStore, platform: null as never, env }))
+      .rejects.toMatchObject({ status: 400, message: 'occurred_at is missing' });
+    await expect(mod.applyEvent(ev({ user_sub: 'u1', is_admin: true, status: 'active' }, { occurred_at: 'soon' }), { store: memberStore, platform: null as never, env }))
+      .rejects.toMatchObject({ status: 400 });
+    expect(calls).toEqual([]);
   });
 });

@@ -24,8 +24,11 @@ type J = any;
 let db: PGlite;
 let tenant: string;
 
-const changed = async (sub: string | null, email: string | null, isAdmin: boolean, pt = PT) =>
-  (await db.query<{ r: J }>(`select platform_member_changed($1, $2, $3, $4) r`, [pt, sub, email, isAdmin])).rows[0].r.outcome;
+// each event a second after the one before, unless a test says when
+let clock = Date.parse('2026-12-08T09:00:00.000Z');
+const changed = async (sub: string | null, email: string | null, isAdmin: boolean, pt = PT, at?: string) =>
+  (await db.query<{ r: J }>(`select platform_member_changed($1, $2, $3, $4, $5) r`,
+    [pt, sub, email, isAdmin, at ?? new Date((clock += 1000)).toISOString()])).rows[0].r.outcome;
 const member = async (user: string) =>
   (await db.query<J>(`select role, admin_from_platform, platform_prior_role from memberships where tenant_id = $1 and user_id = $2`, [tenant, user])).rows[0];
 const login = async (id: string, email: string, role: string | null, sub: string | null) => {
@@ -86,6 +89,8 @@ describe('platform_member_changed()', () => {
     expect(q).toEqual([{ role: 'ADMIN', via_platform: true, company_admin: true }]);
     await db.query(`select * from claim_invitations(100)`);
     expect(await changed('sub-new', 'new@admins.example', true)).toBe('already_invited');
+    // the invitation is accepted (accept_invitation / invite_routes.js mark it before the membership is made)
+    await db.query(`update invitations set status = 'accepted', accepted_at = now() where tenant_id = $1 and email = 'new@admins.example' and status = 'pending'`, [tenant]);
     await login(INVITED, 'new@admins.example', 'ADMIN', 'sub-new');
     expect(await member(INVITED)).toEqual({ role: 'ADMIN', admin_from_platform: true, platform_prior_role: 'STAFF' });
     expect(await changed('sub-new', 'new@admins.example', false)).toBe('demoted');
@@ -234,7 +239,152 @@ describe('platform_member_changed()', () => {
     expect(await member(HR_ADMIN)).toMatchObject({ role: 'ADMIN', admin_from_platform: false });
   });
   it('only the server may call it', async () => {
-    const grants = (await db.query<{ ok: boolean }>(`select has_function_privilege('authenticated', 'platform_member_changed(uuid, text, text, boolean)', 'execute') ok`)).rows[0];
+    const grants = (await db.query<{ ok: boolean }>(`select has_function_privilege('authenticated', 'platform_member_changed(uuid, text, text, boolean, timestamptz)', 'execute') ok`)).rows[0];
     expect(grants.ok).toBe(false);
+  });
+});
+
+describe('review follow-up (20261208200000)', () => {
+  const PT3 = '7c3e1d20-5b6a-4f7e-9c11-0a1b2c3d4f03';
+  const A = '00000000-0000-4000-8000-0000000000b1';
+  const B = '00000000-0000-4000-8000-0000000000b2';
+  const C = '00000000-0000-4000-8000-0000000000b3';
+  const D = '00000000-0000-4000-8000-0000000000b4';
+  let t3: string;
+  const in3 = async (id: string, email: string, role: string, sub: string) => {
+    await db.query(`insert into auth.users (id, email) values ($1, $2)`, [id, email]);
+    await db.query(`insert into memberships (user_id, tenant_id, role) values ($1, $2, $3)`, [id, t3, role]);
+    await db.query(`insert into identity_links (user_id, pool, sub) values ($1, 'customers', $2)`, [id, sub]);
+  };
+  const role3 = async (id: string) =>
+    (await db.query<J>(`select role, account_status, admin_from_platform from memberships where tenant_id = $1 and user_id = $2`, [t3, id])).rows[0];
+  const at = (s: number) => new Date(Date.parse('2026-12-09T09:00:00.000Z') + s * 1000).toISOString();
+
+  beforeAll(async () => {
+    t3 = (await db.query<{ tenant_id: string }>(`select tenant_id from platform_enable_hr($1, 'Order Co Ltd', null, '[]'::jsonb, 'console')`, [PT3])).rows[0].tenant_id;
+    await in3(A, 'a@order.example', 'ADMIN', 'sub-a');
+    await in3(B, 'b@order.example', 'STAFF', 'sub-b');
+  });
+
+  it('requires occurred_at; the 4-argument version (the server before this change) applies as of now', async () => {
+    await expect(db.query(`select platform_member_changed($1, 'sub-b', null, true, null)`, [PT3])).rejects.toThrow(/occurred_at is required/);
+    expect((await db.query<{ r: J }>(`select platform_member_changed($1, 'sub-nobody', null, false) r`, [PT3])).rows[0].r.outcome).toBe('no_login');
+    const g = (await db.query<{ ok: boolean }>(`select has_function_privilege('authenticated', 'platform_member_changed(uuid, text, text, boolean)', 'execute') ok`)).rows[0];
+    expect(g.ok).toBe(false);
+  });
+
+  it('drops an older event arriving after a newer one: a promote retried after a newer demote stays demoted', async () => {
+    expect(await changed('sub-b', null, true, PT3, at(1))).toBe('promoted');
+    expect(await changed('sub-b', null, false, PT3, at(3))).toBe('demoted');
+    expect(await changed('sub-b', null, true, PT3, at(1))).toBe('stale');
+    expect(await changed('sub-b', null, true, PT3, at(2))).toBe('stale');
+    expect(await role3(B)).toMatchObject({ role: 'STAFF', admin_from_platform: false });
+    // the same occurred_at again changes nothing; a newer one applies
+    expect(await changed('sub-b', null, false, PT3, at(3))).toBe('unchanged');
+    expect(await changed('sub-b', null, true, PT3, at(4))).toBe('promoted');
+    // someone with no login yet: an older invite never follows a newer "not an admin"
+    expect(await changed('sub-x', 'x@order.example', false, PT3, at(6))).toBe('no_login');
+    expect(await changed('sub-x', 'x@order.example', true, PT3, at(5))).toBe('stale');
+    expect((await db.query(`select 1 from invite_queue where tenant_id = $1 and email = 'x@order.example'`, [t3])).rows).toEqual([]);
+  });
+
+  it('HR can never demote the last active ADMIN, in either order with the platform (the same lock)', async () => {
+    // A (HR's ADMIN) and B (the platform's) are the two ADMINs. The platform demotes B; then HR demoting A is refused.
+    expect(await role3(B)).toMatchObject({ role: 'ADMIN', admin_from_platform: true });
+    expect(await changed('sub-b', null, false, PT3, at(10))).toBe('demoted');
+    await expect(db.query(`update memberships set role = 'STAFF' where tenant_id = $1 and user_id = $2`, [t3, A]))
+      .rejects.toThrow(/at least one active administrator/);
+    // the HR upsert admin_routes.js makes is refused the same way
+    await expect(db.query(
+      `insert into memberships (user_id, tenant_id, role, account_status) values ($1, $2, 'STAFF', 'ACTIVE')
+       on conflict (user_id, tenant_id) do update set role = excluded.role, account_status = excluded.account_status`, [A, t3],
+    )).rejects.toThrow(/at least one active administrator/);
+    expect(await role3(A)).toMatchObject({ role: 'ADMIN', account_status: 'ACTIVE' });
+
+    // the other order: B is the platform's ADMIN again; HR demotes A first, then the platform keeps B
+    expect(await changed('sub-b', null, true, PT3, at(11))).toBe('promoted');
+    await db.query(`update memberships set role = 'STAFF' where tenant_id = $1 and user_id = $2`, [t3, A]);
+    expect(await changed('sub-b', null, false, PT3, at(12))).toBe('kept_last_admin');
+    expect(await role3(B)).toMatchObject({ role: 'ADMIN' });
+    await db.query(`update memberships set role = 'ADMIN' where tenant_id = $1 and user_id = $2`, [t3, A]);
+  });
+
+  it('an ADMIN HR gave is never marked as the platform\'s, even with a company-admin invitation about', async () => {
+    // a sent company-admin invitation, then HR invites the same address itself (its link replaces the platform's)
+    expect(await changed('sub-c', 'c@order.example', true, PT3, at(20))).toBe('invited');
+    await db.query(`select * from claim_invitations(100)`);
+    await db.query(`update invitations set status = 'revoked' where tenant_id = $1 and email = 'c@order.example' and status = 'pending'`, [t3]);
+    await db.query(
+      `insert into invitations (tenant_id, email, role, token_hash, invited_by, created_at) values ($1, 'c@order.example', 'ADMIN', 'hr-token-c', $2, now() + interval '1 second')`,
+      [t3, A],
+    );
+    await db.query(`update invitations set status = 'accepted', accepted_at = now() where tenant_id = $1 and token_hash = 'hr-token-c'`, [t3]);
+    await in3(C, 'c@order.example', 'ADMIN', 'sub-c');
+    expect(await role3(C)).toMatchObject({ role: 'ADMIN', admin_from_platform: false });
+
+    // a sent, still pending company-admin invitation, and HR adds the person directly as ADMIN
+    expect(await changed('sub-d', 'd@order.example', true, PT3, at(21))).toBe('invited');
+    await db.query(`select * from claim_invitations(100)`);
+    await in3(D, 'd@order.example', 'ADMIN', 'sub-d');
+    expect(await role3(D)).toMatchObject({ role: 'ADMIN', admin_from_platform: false });
+  });
+
+  it('taking the company level back never skips an invitation HR made itself', async () => {
+    // HR queued a MANAGER invitation; the company level upgraded it to ADMIN; then took it back before it was sent
+    await db.query(
+      `insert into invite_queue (tenant_id, batch_id, email, role, requested_by, via_platform, company_admin)
+       values ($1, gen_random_uuid(), 'e@order.example', 'MANAGER', $2, false, false)`, [t3, A],
+    );
+    expect(await changed('sub-e', 'e@order.example', true, PT3, at(30))).toBe('invited');
+    expect(await changed('sub-e', 'e@order.example', false, PT3, at(31))).toBe('no_login');
+    const q = (await db.query<J>(
+      `select role, status, requested_by, via_platform, company_admin, platform_prior_role from invite_queue where tenant_id = $1 and email = 'e@order.example'`, [t3],
+    )).rows;
+    expect(q).toEqual([{ role: 'MANAGER', status: 'queued', requested_by: A, via_platform: false, company_admin: false, platform_prior_role: null }]);
+
+    // HR's invitation already being sent: superseded by the company level, and queued again when it is taken back
+    await db.query(`update invite_queue set status = 'skipped' where tenant_id = $1 and email = 'e@order.example'`, [t3]);
+    await db.query(
+      `insert into invite_queue (tenant_id, batch_id, email, role, requested_by, via_platform, company_admin)
+       values ($1, gen_random_uuid(), 'f@order.example', 'MANAGER', $2, false, false)`, [t3, A],
+    );
+    await db.query(`select * from claim_invitations(100)`);
+    expect(await changed('sub-f', 'f@order.example', true, PT3, at(32))).toBe('invited');
+    await db.query(`select * from claim_invitations(100)`);
+    expect(await changed('sub-f', 'f@order.example', false, PT3, at(33))).toBe('no_login');
+    const f = (await db.query<J>(
+      `select role, status, requested_by, company_admin from invite_queue where tenant_id = $1 and email = 'f@order.example' order by id`, [t3],
+    )).rows;
+    expect(f).toEqual([
+      { role: 'MANAGER', status: 'skipped', requested_by: A, company_admin: false },
+      { role: 'ADMIN', status: 'skipped', requested_by: null, company_admin: false },
+      { role: 'MANAGER', status: 'queued', requested_by: A, company_admin: false },
+    ]);
+  });
+
+  it('accepting a company-admin invitation as an existing (suspended) member marks the role as the platform one', async () => {
+    const G = '00000000-0000-4000-8000-0000000000b7';
+    await db.query(`insert into auth.users (id, email) values ($1, 'g@order.example')`, [G]);
+    await db.query(`insert into memberships (user_id, tenant_id, role, account_status) values ($1, $2, 'STAFF', 'SUSPENDED')`, [G, t3]);
+    // the platform invites them (no ACTIVE login: a queued company-admin invitation is made by hand, as for a member
+    // HR suspended), it is sent, and they accept it while signed in
+    await db.query(
+      `insert into invite_queue (tenant_id, batch_id, email, role, requested_by, via_platform, company_admin)
+       values ($1, gen_random_uuid(), 'g@order.example', 'ADMIN', null, true, true)`, [t3],
+    );
+    await db.query(`update invite_queue set status = 'queued' where tenant_id = $1 and email = 'g@order.example'`, [t3]);
+    await db.query(`delete from memberships where tenant_id = $1 and user_id = $2`, [t3, G]);
+    await db.query(`select * from claim_invitations(100)`);
+    await db.query(`insert into memberships (user_id, tenant_id, role, account_status) values ($1, $2, 'STAFF', 'SUSPENDED')`, [G, t3]);
+    const inv = (await db.query<{ id: string }>(`select id from invitations where tenant_id = $1 and email = 'g@order.example' and status = 'pending'`, [t3])).rows[0];
+    await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [G]);
+    try {
+      await db.query(`select accept_my_invitation($1)`, [inv.id]);
+    } finally {
+      await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
+    }
+    expect(await role3(G)).toMatchObject({ role: 'ADMIN', account_status: 'ACTIVE', admin_from_platform: true });
+    const q = (await db.query<J>(`select company_admin from invite_queue where tenant_id = $1 and email = 'g@order.example'`, [t3])).rows;
+    expect(q).toEqual([{ company_admin: false }]);
   });
 });

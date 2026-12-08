@@ -25,6 +25,8 @@ const state = vi.hoisted(() => ({
   // what was told to the Figbloom platform (platform_members.js, mocked below)
   reports: [] as Record<string, unknown>[],
   reportFails: false,
+  // the database's answer to the next memberships write (e.g. the last-admin refusal)
+  membershipErrors: [] as Record<string, unknown>[],
   removals: [] as Record<string, unknown>[],
 }));
 
@@ -79,6 +81,7 @@ vi.mock('@supabase/supabase-js', () => {
       maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
       then: (resolve: (v: unknown) => void) => resolve({ data: run(), error: null }),
       upsert: async (row: Record<string, unknown>) => {
+        if (name === 'memberships' && state.membershipErrors.length) return { error: state.membershipErrors.shift() };
         state.calls.push(`upsert:${name}:${row.user_id}:${row.tenant_id}`);
         state.updates.push(row);
         const keys = name === 'memberships' ? ['user_id', 'tenant_id'] : ['user_id'];
@@ -223,6 +226,30 @@ describe('admin API tenant isolation', () => {
     const res = await call('PATCH', '/users/staff-a', 'admin-a', { account_status: 'SUSPENDED' });
     expect(res.status).toBe(200);
     expect(state.memberships.find((m) => m.user_id === 'staff-a')).toMatchObject({ tenant_id: TENANT_A, account_status: 'SUSPENDED' });
+  });
+
+  it('the database refusing to lose the last active administrator is a 409 with its message', async () => {
+    const message = 'The company needs at least one active administrator: make someone else an administrator first';
+    state.membershipErrors = [{ code: 'P0001', hint: 'last_admin', message }];
+    const res = await call('PATCH', '/users/staff-a', 'admin-a', { account_status: 'SUSPENDED' });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(message);
+    // the login is left as it was: refused before it is touched
+    expect(state.calls.filter((c) => c.startsWith('updateUser'))).toEqual([]);
+    expect(state.memberships.find((m) => m.user_id === 'staff-a')).toMatchObject({ account_status: 'ACTIVE' });
+  });
+
+  it('a deadlock with a platform change is tried once more; twice is a 409 "try again"', async () => {
+    state.membershipErrors = [{ code: '40P01', message: 'deadlock detected' }];
+    expect((await call('PATCH', '/users/staff-a', 'admin-a', { account_status: 'SUSPENDED' })).status).toBe(200);
+    expect(state.memberships.find((m) => m.user_id === 'staff-a')).toMatchObject({ account_status: 'SUSPENDED' });
+
+    state.calls.length = 0;
+    state.membershipErrors = [{ code: '40P01', message: 'deadlock detected' }, { code: '40P01', message: 'deadlock detected' }];
+    const res = await call('PATCH', '/users/staff-a', 'admin-a', { account_status: 'ACTIVE' });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/Try again/);
+    expect(state.calls.filter((c) => c.startsWith('updateUser'))).toEqual([]);
   });
 
   it('cannot delete a user in another tenant', async () => {

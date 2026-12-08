@@ -197,8 +197,24 @@ const toUserView = (user, profile) => ({
 async function syncProfile(userId, role, accountStatus, tenantId, companyRoleId) {
   const row = { user_id: userId, tenant_id: tenantId, role, account_status: accountStatus };
   if (companyRoleId !== undefined) row.company_role_id = companyRoleId;
-  const { error } = await admin.from("memberships").upsert(row, { onConflict: "user_id,tenant_id" });
-  if (error) throw error;
+  const write = () => admin.from("memberships").upsert(row, { onConflict: "user_id,tenant_id" });
+  await withAdminLockRetry(write);
+}
+
+// A membership write that met the platform's company Admin change at the same moment can end in a deadlock
+// (40P01): tried once more; still failing, or refused as the last administrator, it is a 409 the person can act on.
+async function withAdminLockRetry(write) {
+  let { error } = await write();
+  if (error?.code === "40P01") ({ error } = await write());
+  if (!error) return;
+  if (error.code === "40P01") throw new HttpError(409, "Someone else changed this company's administrators at the same moment. Try again.");
+  throw lastAdminRefusal(error) || error;
+}
+
+// The database never lets a platform-linked company lose its last active administrator (migration 20261208200000,
+// serialised with the platform's company Admin changes): that refusal is a 409 the person can act on.
+function lastAdminRefusal(error) {
+  return error?.hint === "last_admin" ? new HttpError(409, error.message) : null;
 }
 
 // True when the person is an active member of some company other than `tenantId`: suspending them in one
@@ -522,9 +538,16 @@ router.patch(
       update.ban_duration = keepsLoginElsewhere ? "none" : banDuration(account_status);
     }
 
-    const { data, error } = await admin.auth.admin.updateUserById(id, update);
-    if (error) throw new HttpError(error.status === 422 ? 409 : 400, error.message);
+    // the membership first: the database may refuse it (the company's last administrator), and then the login must be
+    // left as it was; if the login can't be updated after it, the membership goes back to what it was
     await syncProfile(id, nextRole, nextStatus, caller.tenantId, requested ? requested.companyRoleId : undefined);
+    const { data, error } = await admin.auth.admin.updateUserById(id, update);
+    if (error) {
+      await syncProfile(id, currentRole, currentProfile?.account_status ?? "ACTIVE", caller.tenantId,
+        requested ? currentProfile?.company_role_id ?? null : undefined).catch((undoErr) =>
+        console.error("[admin] could not put the membership back after the login update failed:", undoErr?.message || undoErr));
+      throw new HttpError(error.status === 422 ? 409 : 400, error.message);
+    }
     reportToPlatform({ tenantId: caller.tenantId, userId: id });
     res.json({
       user: toUserView(data.user, {
@@ -544,8 +567,7 @@ router.delete(
     if (req.params.id === caller.id) throw new HttpError(400, "You cannot delete your own account");
     await loadTenantProfile(req.params.id, caller);
     // Leave this company; the login itself goes only when it belongs to no other company.
-    const { error: leaveError } = await admin.from("memberships").delete().eq("user_id", req.params.id).eq("tenant_id", caller.tenantId);
-    if (leaveError) throw leaveError;
+    await withAdminLockRetry(() => admin.from("memberships").delete().eq("user_id", req.params.id).eq("tenant_id", caller.tenantId));
     const { data: remaining, error: remainingError } = await admin.from("memberships").select("tenant_id").eq("user_id", req.params.id);
     if (remainingError) throw remainingError;
     if (remaining.length === 0) {

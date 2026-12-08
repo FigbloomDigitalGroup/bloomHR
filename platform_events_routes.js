@@ -204,8 +204,10 @@ export function supabaseStore(db = admin) {
           p_last: last, p_phone: phone, p_email: email, p_job_title: jobTitle,
         })
       ),
-    memberChanged: async ({ platformTenantId, sub, email, isAdmin }) =>
-      rpc("platform_member_changed", { p_platform_tenant: platformTenantId, p_sub: sub, p_email: email, p_is_admin: isAdmin }),
+    memberChanged: async ({ platformTenantId, sub, email, isAdmin, occurredAt }) =>
+      rpc("platform_member_changed", {
+        p_platform_tenant: platformTenantId, p_sub: sub, p_email: email, p_is_admin: isAdmin, p_occurred_at: occurredAt,
+      }),
     staffLeft: async ({ platformTenantId, source = "schools", person, leftOn }) =>
       one(await rpc("platform_staff_left", { p_platform_tenant: platformTenantId, p_source: source, p_person: person, p_left_on: leftOn })),
     claimEvents: async (limit) => (await rpc("claim_platform_events", { p_limit: limit })) ?? [],
@@ -317,8 +319,11 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
     const email = typeof data.email === "string" ? data.email.trim().toLowerCase() : "";
     if (!sub) throw bad("data.user_sub is missing");
     if (sub.length > 200 || email.length > 254) throw bad("data.user_sub or data.email is too long");
+    // events about one person apply in the order the platform made them: an older one arriving later is "stale"
+    const occurred = typeof event.occurred_at === "string" ? new Date(event.occurred_at) : null;
+    if (!occurred || Number.isNaN(occurred.getTime())) throw bad("occurred_at is missing");
     const isAdmin = data.is_admin === true && data.status === "active";
-    const r = await store.memberChanged({ platformTenantId, sub, email: email || null, isAdmin });
+    const r = await store.memberChanged({ platformTenantId, sub, email: email || null, isAdmin, occurredAt: occurred.toISOString() });
     const outcome = typeof r?.outcome === "string" ? r.outcome : "unknown";
     console.log(TAG, type, platformTenantId, sub, isAdmin ? "admin" : "not admin", outcome);
     return `${isAdmin ? "company admin" : "not a company admin"}: ${outcome}`;
