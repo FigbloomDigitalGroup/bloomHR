@@ -16,6 +16,7 @@ import {
   setPropertyWorkspaceStatus, statusOf, withPropertyHr,
   type PropertyAction, type PropertyProblem, type PropertyWorkspace, type PropertyWorkspacesList,
 } from '../../lib/platformProperty';
+import SupportCompanyCard from '../Support/SupportCompanyCard';
 
 // Figbloom Property's workspaces (ERP/PROPERTY_PLATFORM_CONTRACT.md 3): Property's own summaries (who signed it up, its
 // plan, and counts of properties, units, occupied units, team members and tenants: Property sends no tenant names,
@@ -383,6 +384,7 @@ export default function PropertyWorkspacesPage() {
               </Detail>
               {viewing.registered_at && <Detail label="On the platform since">{day(viewing.registered_at)}</Detail>}
             </dl>
+            <SupportCompanyCard tenantId={viewing.platform_tenant_id} />
             {canManage && platformOk && !registered(viewing) && (
               <div className="space-y-2">
                 <p className="flex items-start gap-2 text-xs text-muted-foreground" role="note">

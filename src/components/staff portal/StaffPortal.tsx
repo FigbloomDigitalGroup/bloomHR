@@ -58,6 +58,7 @@ import { useOnlinePeople } from '../chat/lib/presence';
 import { realChannelId } from '../chat/lib/names';
 import { addIncoming, toUnreadCounts, totalUnread, type IncomingMessage, type UnreadCounts } from '../chat/lib/unread';
 import StaffHome from './StaffHome';
+import StaffHelpLink from './StaffHelpLink';
 import VideoConferenceComponent from './VideoConf';
 import UserProfileDropdown from './UserProfile';
 import StaffMobileHeader from './StaffMobileHeader';
@@ -1568,6 +1569,7 @@ const StaffPortal = () => {
 
             {/* Right: Status & Actions */}
             <div className="flex items-center space-x-4">
+              <StaffHelpLink />
               <motion.button
                 onClick={() => setNotificationSidebarOpen(true)}
                 className="relative p-2.5 text-gray-400 hover:text-brand transition-colors rounded-full hover:bg-green-tint/50"

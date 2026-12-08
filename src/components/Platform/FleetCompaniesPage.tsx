@@ -16,6 +16,7 @@ import {
   listFleetCompanies, setFleetCompanyStatus, statusOf, withFleetHr,
   type FleetAction, type FleetCompaniesList, type FleetCompany, type FleetProblem,
 } from '../../lib/platformFleet';
+import SupportCompanyCard from '../Support/SupportCompanyCard';
 
 // Figbloom Fleet's companies (ERP/FLEET_PLATFORM_CONTRACT.md 3): Fleet's own summaries (owner, plan, vehicles, drivers,
 // trips, last ping) with the platform's decision for each. Approve or reject a new company, suspend or reactivate one:
@@ -354,6 +355,7 @@ export default function FleetCompaniesPage() {
               <Detail label="Fleet ID"><span className="font-mono text-[11px]">{viewing.id || '—'}</span></Detail>
               <Detail label="Platform ID"><span className="font-mono text-[11px]">{viewing.organization_id ?? 'not registered yet'}</span></Detail>
             </dl>
+            <SupportCompanyCard tenantId={viewing.platform_tenant_id} />
             {actionsFor(viewing).length > 0 && (
               <div className="flex justify-end gap-2">
                 {actionsFor(viewing).map((a) => (

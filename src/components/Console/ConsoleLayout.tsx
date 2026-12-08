@@ -121,9 +121,12 @@ interface ConsoleLayoutProps {
   badges?: ConsoleBadges;
   /** the product sections (tests pass their own) */
   nav?: ConsoleNavGroup[];
+  /** sections after the products' (Figbloom Support) */
+  extraNav?: ConsoleNavGroup[];
 }
 
-export default function ConsoleLayout({ email, role, onSignOut, children, badges = {}, nav = CONSOLE_NAV }: ConsoleLayoutProps) {
+export default function ConsoleLayout({ email, role, onSignOut, children, badges = {}, nav: productNav = CONSOLE_NAV, extraNav = [] }: ConsoleLayoutProps) {
+  const nav = extraNav.length ? [...productNav, ...extraNav] : productNav;
   const { isMobile, open, openNav, closeNav } = useMobileNav();
   const navigate = useNavigate();
   const drawerOpen = isMobile && open;
