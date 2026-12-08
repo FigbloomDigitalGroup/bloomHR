@@ -7,7 +7,7 @@
 --      active ADMIN of a platform-linked company stops being one (role, status, another company, or removed), so the
 --      two paths are applied one after the other and the platform always counts what HR did. A role change away from
 --      ADMIN that would leave no active ADMIN is refused (the platform's own demote never does that either);
---      suspending or removing the last ADMIN stays HR's explicit decision, as before.
+--      suspending or removing the last ADMIN is only serialised (current behaviour, kept pending the owner's decision).
 --   2. In order. platform_member_changed() takes p_occurred_at (required): the newest occurred_at applied per
 --      (company, person) is kept in platform_member_event_order; an older event arriving later is "stale" and changes
 --      nothing (a promote retried after a newer demote stays demoted). The 4-argument version stays for one release as
