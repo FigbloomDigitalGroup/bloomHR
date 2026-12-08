@@ -285,15 +285,11 @@ describe('review follow-up (20261208200000)', () => {
     expect((await db.query(`select 1 from invite_queue where tenant_id = $1 and email = 'x@order.example'`, [t3])).rows).toEqual([]);
   });
 
-  it('HR can never take away the last active ADMIN, in either order with the platform (the same lock)', async () => {
+  it('HR can never demote the last active ADMIN, in either order with the platform (the same lock)', async () => {
     // A (HR's ADMIN) and B (the platform's) are the two ADMINs. The platform demotes B; then HR demoting A is refused.
     expect(await role3(B)).toMatchObject({ role: 'ADMIN', admin_from_platform: true });
     expect(await changed('sub-b', null, false, PT3, at(10))).toBe('demoted');
     await expect(db.query(`update memberships set role = 'STAFF' where tenant_id = $1 and user_id = $2`, [t3, A]))
-      .rejects.toThrow(/at least one active administrator/);
-    await expect(db.query(`update memberships set account_status = 'SUSPENDED' where tenant_id = $1 and user_id = $2`, [t3, A]))
-      .rejects.toThrow(/at least one active administrator/);
-    await expect(db.query(`delete from memberships where tenant_id = $1 and user_id = $2`, [t3, A]))
       .rejects.toThrow(/at least one active administrator/);
     // the HR upsert admin_routes.js makes is refused the same way
     await expect(db.query(

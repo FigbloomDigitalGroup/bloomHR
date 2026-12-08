@@ -4,8 +4,10 @@
 --      platform_member_changed:<tenant> and never takes back the last active ADMIN, but HR's own role changes
 --      (admin_routes.js, anything else writing memberships) didn't take it: an HR demote and a platform demote at once
 --      could each see the other still ADMIN and leave none. Now a trigger on memberships takes the same lock whenever an
---      active ADMIN of a platform-linked company stops being one (role, status, another company, or removed), counts
---      the others after it, and refuses if none is left. The two paths are applied one after the other.
+--      active ADMIN of a platform-linked company stops being one (role, status, another company, or removed), so the
+--      two paths are applied one after the other and the platform always counts what HR did. A role change away from
+--      ADMIN that would leave no active ADMIN is refused (the platform's own demote never does that either);
+--      suspending or removing the last ADMIN stays HR's explicit decision, as before.
 --   2. In order. platform_member_changed() takes p_occurred_at (required): the newest occurred_at applied per
 --      (company, person) is kept in platform_member_event_order; an older event arriving later is "stale" and changes
 --      nothing (a promote retried after a newer demote stays demoted). The 4-argument version is dropped.
@@ -27,7 +29,13 @@ create table if not exists public.platform_member_event_order (
   primary key (tenant_id, person)
 );
 alter table public.platform_member_event_order enable row level security;
-revoke all on public.platform_member_event_order from anon, authenticated;
+-- server only (no grants below); the company's own policy as every company table has (platform_member_removals')
+drop policy if exists tenant_isolation on public.platform_member_event_order;
+create policy tenant_isolation on public.platform_member_event_order as restrictive for all
+  using (tenant_id = (select public.current_tenant_id()))
+  with check (tenant_id = (select public.current_tenant_id()));
+revoke all on table public.platform_member_event_order from public, anon, authenticated;
+grant select, insert, update, delete on table public.platform_member_event_order to service_role;
 
 alter table public.invite_queue add column if not exists platform_prior_role text;
 alter table public.invite_queue add column if not exists platform_prior_company_role uuid;
@@ -58,7 +66,7 @@ begin
   select count(*) into v_others from public.memberships m
   where m.tenant_id = old.tenant_id and m.user_id <> old.user_id
     and upper(m.role) = 'ADMIN' and upper(coalesce(m.account_status, 'ACTIVE')) = 'ACTIVE';
-  if v_others = 0 then
+  if v_others = 0 and tg_op = 'UPDATE' and new.tenant_id = old.tenant_id and upper(coalesce(new.role, '')) <> 'ADMIN' then
     raise exception 'The company needs at least one active administrator: make someone else an administrator first'
       using errcode = 'P0001', hint = 'last_admin';
   end if;
