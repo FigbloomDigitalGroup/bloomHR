@@ -11,7 +11,8 @@
 //   status     "active" while their login in the company is ACTIVE and the company itself is active; "removed" when
 //              the login is suspended, deactivated or deleted, or the company is not active (pending, rejected,
 //              suspended)
-//   is_admin   their role in the company is ADMIN (HR's top role)
+//   is_admin   their role in the company is ADMIN (HR's top role), given in HR: an ADMIN the platform gave a company
+//              Admin (memberships.admin_from_platform) is not reported as HR's own product admin
 // Only companies HR has linked to a platform tenant (tenants.platform_tenant_id) are reported. The platform answers
 // 404 for a company it has no link for, and for a sub that is not a Figbloom account: those are logged and skipped.
 //
@@ -67,15 +68,15 @@ export function supabaseMemberStore(db = admin) {
     },
     /** One login's membership in one company: { user_id, tenant_id, role, account_status } or null. */
     async membership(tenantId, userId) {
-      return check("memberships", await client().from("memberships").select("user_id, tenant_id, role, account_status").eq("tenant_id", tenantId).eq("user_id", userId).maybeSingle()) ?? null;
+      return check("memberships", await client().from("memberships").select("user_id, tenant_id, role, account_status, admin_from_platform").eq("tenant_id", tenantId).eq("user_id", userId).maybeSingle()) ?? null;
     },
     /** Every membership of one login. */
     async membershipsOf(userId) {
-      return readAll(() => client().from("memberships").select("user_id, tenant_id, role, account_status").eq("user_id", userId).order("tenant_id"), "memberships");
+      return readAll(() => client().from("memberships").select("user_id, tenant_id, role, account_status, admin_from_platform").eq("user_id", userId).order("tenant_id"), "memberships");
     },
     /** Every login in one company. */
     async membersOf(tenantId) {
-      return readAll(() => client().from("memberships").select("user_id, tenant_id, role, account_status").eq("tenant_id", tenantId).order("created_at").order("user_id"), "memberships");
+      return readAll(() => client().from("memberships").select("user_id, tenant_id, role, account_status, admin_from_platform").eq("tenant_id", tenantId).order("created_at").order("user_id"), "memberships");
     },
     /** Removals not sent yet (platform_member_removals), oldest first: of one company, or of one login in it. */
     async pendingRemovals({ tenantId = null, userId = null } = {}) {
@@ -122,7 +123,7 @@ export function supabaseMemberStore(db = admin) {
 export function memberBody(sub, membership, company = null) {
   const companyActive = !company || String(company.status ?? "active").toLowerCase() === "active";
   const active = companyActive && !!membership && String(membership.account_status || "").toUpperCase() === "ACTIVE";
-  return { sub, status: active ? "active" : "removed", is_admin: active && String(membership.role || "").toUpperCase() === "ADMIN" };
+  return { sub, status: active ? "active" : "removed", is_admin: active && String(membership.role || "").toUpperCase() === "ADMIN" && !membership.admin_from_platform };
 }
 
 /** Whether the company is linked to a platform tenant (only those are reported). */

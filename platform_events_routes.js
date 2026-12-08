@@ -26,6 +26,11 @@
 //                                         and caretakers, ERP/PROPERTY_HR_CONTRACT.md), mapped in external_people with
 //                                         that source
 //   <product>.staff.left                  HR's exit for them (platform_staff_left())
+//   platform.member.changed               with PLATFORM_COMPANY_ADMINS on (needs migration 20261208100000): an Owner
+//                                         or company Admin (is_admin true) becomes ADMIN in this company, remembered as
+//                                         given by the platform (platform_member_changed()); no HR login yet: an ADMIN
+//                                         invitation is queued. is_admin false takes back only an ADMIN the platform
+//                                         gave, never the company's last one; an ADMIN given in HR stays.
 //   anything else                         200, ignored
 // A staff event for a customer with no HR company yet is a 425, so the platform tries again later.
 //
@@ -44,6 +49,8 @@
 //   PLATFORM_SETUP_FROM_PROFILE    "on" to set a company up from the platform's profile (needs the database change
 //                                  20261205100000_platform_hr_setup_from_profile.sql); otherwise as before
 //   PLATFORM_MEMBERS_ENABLED       "on" to report who is in each linked company (platform_members.js)
+//   PLATFORM_COMPANY_ADMINS        "on" to apply platform.member.changed (needs the database change
+//                                  20261208100000_platform_company_admins.sql); otherwise it is ignored
 // People are never matched by email: only by the other product's id for them (external_people).
 import express from "express";
 import crypto from "node:crypto";
@@ -66,6 +73,7 @@ const SYNTHETIC_EMAIL_RE = /@([a-z0-9-]+\.)*(figbloom\.internal|invalid|local|lo
 // the products whose staff become HR employees (external_people.source = the product id)
 export const STAFF_SOURCES = ["schools", "fleet", "property"];
 export const PRODUCT_NAMES = { schools: "Figbloom Schools", fleet: "Figbloom Fleet", property: "Figbloom Property" };
+export const MEMBER_CHANGED = "platform.member.changed";
 const STAFF_EVENTS = new Set(STAFF_SOURCES.flatMap((p) => [`${p}.staff.created`, `${p}.staff.updated`, `${p}.staff.left`]));
 
 const on = (value) => /^(1|true|yes|on)$/i.test(String(value || "").trim());
@@ -196,6 +204,8 @@ export function supabaseStore(db = admin) {
           p_last: last, p_phone: phone, p_email: email, p_job_title: jobTitle,
         })
       ),
+    memberChanged: async ({ platformTenantId, sub, email, isAdmin }) =>
+      rpc("platform_member_changed", { p_platform_tenant: platformTenantId, p_sub: sub, p_email: email, p_is_admin: isAdmin }),
     staffLeft: async ({ platformTenantId, source = "schools", person, leftOn }) =>
       one(await rpc("platform_staff_left", { p_platform_tenant: platformTenantId, p_source: source, p_person: person, p_left_on: leftOn })),
     claimEvents: async (limit) => (await rpc("claim_platform_events", { p_limit: limit })) ?? [],
@@ -292,12 +302,27 @@ export function startMemberReport(company, platform, reportMembers = reportCompa
  */
 export async function applyEvent(event, { store, platform, timeoutMs, env = process.env, reportMembers = reportCompanyMembers }) {
   const type = event.type;
-  if (type !== "platform.module.enabled" && !STAFF_EVENTS.has(type)) return "ignored";
+  if (type === MEMBER_CHANGED) {
+    if (!switchOn(env.PLATFORM_COMPANY_ADMINS)) return "ignored (company admins off)";
+  } else if (type !== "platform.module.enabled" && !STAFF_EVENTS.has(type)) return "ignored";
   if (type === "platform.module.enabled" && event.data?.module !== "hr") return "ignored (another module)";
 
   const platformTenantId = event.platform_tenant_id;
   if (typeof platformTenantId !== "string" || !UUID_RE.test(platformTenantId)) throw bad("platform_tenant_id is missing");
   const data = event.data && typeof event.data === "object" ? event.data : {};
+
+  if (type === MEMBER_CHANGED) {
+    // only is_admin and status === "active" count here (role and anything else are ignored); a missing is_admin or non-active status is "not a company admin"
+    const sub = typeof data.user_sub === "string" ? data.user_sub.trim() : "";
+    const email = typeof data.email === "string" ? data.email.trim().toLowerCase() : "";
+    if (!sub) throw bad("data.user_sub is missing");
+    if (sub.length > 200 || email.length > 254) throw bad("data.user_sub or data.email is too long");
+    const isAdmin = data.is_admin === true && data.status === "active";
+    const r = await store.memberChanged({ platformTenantId, sub, email: email || null, isAdmin });
+    const outcome = typeof r?.outcome === "string" ? r.outcome : "unknown";
+    console.log(TAG, type, platformTenantId, sub, isAdmin ? "admin" : "not admin", outcome);
+    return `${isAdmin ? "company admin" : "not a company admin"}: ${outcome}`;
+  }
 
   if (type === "platform.module.enabled") {
     const fromProfile = setupFromProfileEnabled(env);
@@ -306,7 +331,9 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
     const name = tenantName || (typeof profile?.legal_name === "string" ? profile.legal_name.trim() : "");
     if (name.length < 2) throw bad("data.tenant.name is missing");
     const admins = (Array.isArray(data.admins) ? data.admins : [])
-      .map((a) => (typeof a?.email === "string" ? { email: a.email.trim().toLowerCase() } : null))
+      .map((a) => (typeof a?.email === "string"
+        ? { email: a.email.trim().toLowerCase(), role: typeof a?.role === "string" ? a.role.trim().toLowerCase() : null }
+        : null))
       .filter((a) => a && EMAIL_RE.test(a.email));
     const slug = typeof data.tenant?.slug === "string" ? data.tenant.slug : null;
     const company = fromProfile

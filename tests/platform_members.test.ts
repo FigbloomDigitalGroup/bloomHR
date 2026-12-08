@@ -72,6 +72,8 @@ describe('memberBody(): who is a member, and an admin', () => {
   it('an ACTIVE login is active; ADMIN is the admin role', () => {
     expect(mod.memberBody('s', { role: 'ADMIN', account_status: 'ACTIVE' })).toEqual({ sub: 's', status: 'active', is_admin: true });
     expect(mod.memberBody('s', { role: 'HR', account_status: 'ACTIVE' })).toEqual({ sub: 's', status: 'active', is_admin: false });
+    // an ADMIN the platform gave a company Admin is not HR's own product admin
+    expect(mod.memberBody('s', { role: 'ADMIN', account_status: 'ACTIVE', admin_from_platform: true })).toEqual({ sub: 's', status: 'active', is_admin: false });
   });
   it('a suspended, deactivated or deleted login is removed (and never an admin)', () => {
     expect(mod.memberBody('s', { role: 'ADMIN', account_status: 'SUSPENDED' })).toEqual({ sub: 's', status: 'removed', is_admin: false });
