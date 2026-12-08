@@ -10,7 +10,9 @@
 --      suspending or removing the last ADMIN stays HR's explicit decision, as before.
 --   2. In order. platform_member_changed() takes p_occurred_at (required): the newest occurred_at applied per
 --      (company, person) is kept in platform_member_event_order; an older event arriving later is "stale" and changes
---      nothing (a promote retried after a newer demote stays demoted). The 4-argument version is dropped.
+--      nothing (a promote retried after a newer demote stays demoted). The 4-argument version stays for one release as
+--      a thin wrapper (occurred_at = now()), so the server running before this deploy keeps working; a later migration
+--      drops it.
 --   3. The INSERT trigger marks a new ADMIN login as the platform's only when it came from the company-admin
 --      invitation itself: that invitation is accepted and is the newest invitation for the address. An ADMIN HR gave
 --      (HR's own invitation, or a login added in HR) stays HR's. Accepting an invitation now marks it accepted before
@@ -167,7 +169,10 @@ begin
   insert into public.memberships (user_id, tenant_id, role, company_role_id, account_status)
   values (auth.uid(), v_inv.tenant_id, v_inv.role, v_company_role, 'ACTIVE')
   on conflict (user_id, tenant_id) do update
-    set role = excluded.role, company_role_id = excluded.company_role_id, account_status = 'ACTIVE';
+    set role = excluded.role, company_role_id = excluded.company_role_id, account_status = 'ACTIVE',
+        -- what the INSERT trigger decided (from the company-admin invitation, or not) holds here too
+        admin_from_platform = excluded.admin_from_platform, platform_prior_role = excluded.platform_prior_role,
+        platform_prior_company_role = excluded.platform_prior_company_role;
 
   -- they joined to work there: make it their current company
   update public.user_profiles
@@ -213,7 +218,10 @@ begin
   insert into public.memberships (user_id, tenant_id, role, company_role_id, account_status)
   values (auth.uid(), v_inv.tenant_id, v_inv.role, v_company_role, 'ACTIVE')
   on conflict (user_id, tenant_id) do update
-    set role = excluded.role, company_role_id = excluded.company_role_id, account_status = 'ACTIVE';
+    set role = excluded.role, company_role_id = excluded.company_role_id, account_status = 'ACTIVE',
+        -- what the INSERT trigger decided (from the company-admin invitation, or not) holds here too
+        admin_from_platform = excluded.admin_from_platform, platform_prior_role = excluded.platform_prior_role,
+        platform_prior_company_role = excluded.platform_prior_company_role;
 
   update public.user_profiles
     set tenant_id = v_inv.tenant_id, role = v_inv.role, account_status = 'ACTIVE'
@@ -226,9 +234,8 @@ $$;
 
 
 -- 2 and 4. (20261208100000's platform_member_changed) in order, with HR's own invitations kept
-drop function if exists public.platform_member_changed(uuid, text, text, boolean);
 create or replace function public.platform_member_changed(
-  p_platform_tenant uuid, p_sub text, p_email text, p_is_admin boolean, p_occurred_at timestamptz default null
+  p_platform_tenant uuid, p_sub text, p_email text, p_is_admin boolean, p_occurred_at timestamptz
 ) returns jsonb
 language plpgsql security definer set search_path = public, auth as $$
 declare
@@ -448,5 +455,15 @@ begin
 end $$;
 revoke all on function public.platform_member_changed(uuid, text, text, boolean, timestamptz) from public, anon, authenticated;
 grant execute on function public.platform_member_changed(uuid, text, text, boolean, timestamptz) to service_role;
+
+-- the server before this change calls the 4-argument version: kept for one release, in order as of now
+create or replace function public.platform_member_changed(
+  p_platform_tenant uuid, p_sub text, p_email text, p_is_admin boolean
+) returns jsonb
+language sql security definer set search_path = public as $$
+  select public.platform_member_changed(p_platform_tenant, p_sub, p_email, p_is_admin, now());
+$$;
+revoke all on function public.platform_member_changed(uuid, text, text, boolean) from public, anon, authenticated;
+grant execute on function public.platform_member_changed(uuid, text, text, boolean) to service_role;
 
 notify pgrst, 'reload schema';

@@ -266,8 +266,11 @@ describe('review follow-up (20261208200000)', () => {
     await in3(B, 'b@order.example', 'STAFF', 'sub-b');
   });
 
-  it('requires occurred_at', async () => {
-    await expect(db.query(`select platform_member_changed($1, 'sub-b', null, true)`, [PT3])).rejects.toThrow(/occurred_at is required/);
+  it('requires occurred_at; the 4-argument version (the server before this change) applies as of now', async () => {
+    await expect(db.query(`select platform_member_changed($1, 'sub-b', null, true, null)`, [PT3])).rejects.toThrow(/occurred_at is required/);
+    expect((await db.query<{ r: J }>(`select platform_member_changed($1, 'sub-nobody', null, false) r`, [PT3])).rows[0].r.outcome).toBe('no_login');
+    const g = (await db.query<{ ok: boolean }>(`select has_function_privilege('authenticated', 'platform_member_changed(uuid, text, text, boolean)', 'execute') ok`)).rows[0];
+    expect(g.ok).toBe(false);
   });
 
   it('drops an older event arriving after a newer one: a promote retried after a newer demote stays demoted', async () => {
@@ -357,5 +360,31 @@ describe('review follow-up (20261208200000)', () => {
       { role: 'ADMIN', status: 'skipped', requested_by: null, company_admin: false },
       { role: 'MANAGER', status: 'queued', requested_by: A, company_admin: false },
     ]);
+  });
+
+  it('accepting a company-admin invitation as an existing (suspended) member marks the role as the platform one', async () => {
+    const G = '00000000-0000-4000-8000-0000000000b7';
+    await db.query(`insert into auth.users (id, email) values ($1, 'g@order.example')`, [G]);
+    await db.query(`insert into memberships (user_id, tenant_id, role, account_status) values ($1, $2, 'STAFF', 'SUSPENDED')`, [G, t3]);
+    // the platform invites them (no ACTIVE login: a queued company-admin invitation is made by hand, as for a member
+    // HR suspended), it is sent, and they accept it while signed in
+    await db.query(
+      `insert into invite_queue (tenant_id, batch_id, email, role, requested_by, via_platform, company_admin)
+       values ($1, gen_random_uuid(), 'g@order.example', 'ADMIN', null, true, true)`, [t3],
+    );
+    await db.query(`update invite_queue set status = 'queued' where tenant_id = $1 and email = 'g@order.example'`, [t3]);
+    await db.query(`delete from memberships where tenant_id = $1 and user_id = $2`, [t3, G]);
+    await db.query(`select * from claim_invitations(100)`);
+    await db.query(`insert into memberships (user_id, tenant_id, role, account_status) values ($1, $2, 'STAFF', 'SUSPENDED')`, [G, t3]);
+    const inv = (await db.query<{ id: string }>(`select id from invitations where tenant_id = $1 and email = 'g@order.example' and status = 'pending'`, [t3])).rows[0];
+    await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [G]);
+    try {
+      await db.query(`select accept_my_invitation($1)`, [inv.id]);
+    } finally {
+      await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
+    }
+    expect(await role3(G)).toMatchObject({ role: 'ADMIN', account_status: 'ACTIVE', admin_from_platform: true });
+    const q = (await db.query<J>(`select company_admin from invite_queue where tenant_id = $1 and email = 'g@order.example'`, [t3])).rows;
+    expect(q).toEqual([{ company_admin: false }]);
   });
 });
