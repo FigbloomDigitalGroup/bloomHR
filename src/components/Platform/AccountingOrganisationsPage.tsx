@@ -13,6 +13,7 @@ import {
   setAccountingOrganisationStatus, statusOf,
   type AccountingAction, type AccountingOrganisation, type AccountingOrganisationsList, type AccountingProblem,
 } from '../../lib/platformAccounting';
+import SupportCompanyCard from '../Support/SupportCompanyCard';
 
 // Figbloom Accounting's organisations (ERP/ACCOUNTING_CONTRACT.md phase 3, the CRM_PLATFORM_CONTRACT pattern): Accounting's
 // own summaries (admin, members, invitations, expenses and invoices this month, open approvals, connected integrations,
@@ -378,6 +379,7 @@ export default function AccountingOrganisationsPage() {
                 <span className="font-mono text-[11px]">{viewing.organization_id ?? viewing.platform_organization_id ?? 'not registered yet'}</span>
               </Detail>
             </dl>
+            <SupportCompanyCard tenantId={viewing.platform_tenant_id} />
             {canManage && platformOk && !registered(viewing) && (
               <div className="space-y-2">
                 <p className="flex items-start gap-2 text-xs text-muted-foreground" role="note">

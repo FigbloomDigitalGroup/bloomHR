@@ -23,7 +23,13 @@ import PropertyWorkspacesPage from '../Platform/PropertyWorkspacesPage';
 import AccountingOrganisationsPage from '../Platform/AccountingOrganisationsPage';
 import OverviewPage from '../Platform/OverviewPage';
 import PlatformSettingsPage from '../Platform/PlatformSettingsPage';
-import ConsoleLayout from './ConsoleLayout';
+import ConsoleLayout, { type ConsoleNavGroup } from './ConsoleLayout';
+import { CreditCard, Inbox, LifeBuoy, Lightbulb, MessageCircleQuestion, Settings2, UserCheck, Wrench, type LucideIcon } from 'lucide-react';
+import SupportQueuePage from '../Support/SupportQueuePage';
+import SupportTicketPage from '../Support/SupportTicketPage';
+import SupportSettingsPage from '../Support/SupportSettingsPage';
+import { supportAccess } from '../Support/useSupport';
+import { SUPPORT_HOME, SUPPORT_SETTINGS_PATH, supportBadge, supportHome, viewsFor, type StaffRole } from '../../lib/platformSupport';
 import { ConsoleBadgesContext, type ConsoleBadge, type ConsoleBadges } from './consoleBadges';
 
 // The Figbloom console (src/lib/console.ts): what App shows on console.figbloom.org instead of the company app. Only
@@ -33,6 +39,23 @@ import { ConsoleBadgesContext, type ConsoleBadge, type ConsoleBadges } from './c
 
 // the console's home: every product at a glance
 const HOME = '/platform/overview';
+
+// Figbloom Support (src/components/Support): its queues by concern; Feedback and Settings for the Support admin only
+const SUPPORT_ICONS: Record<string, LucideIcon> = {
+  mine: UserCheck, 'my-problems': UserCheck, all: Inbox, problems: Wrench, enquiries: MessageCircleQuestion, billing: CreditCard, feedback: Lightbulb,
+};
+function supportNav(role: StaffRole | null): ConsoleNavGroup {
+  const admin = role === 'ADMIN';
+  return {
+    product: 'Figbloom Support',
+    icon: LifeBuoy,
+    items: [
+      ...viewsFor(role).map((v) => ({ label: v.label, path: v.path, icon: SUPPORT_ICONS[v.id] ?? Inbox })),
+      ...(admin ? [{ label: 'Support settings', path: SUPPORT_SETTINGS_PATH, icon: Settings2 }] : []),
+    ],
+  };
+}
+const BADGE_EVERY_MS = 60 * 1000;
 
 const Loader = () => <FigbloomLoader fullScreen />;
 
@@ -113,6 +136,38 @@ export default function ConsoleApp() {
     );
   }, []);
 
+  // Figbloom Support: this person's Helpdesk role (which views they get), and the menu's counts from Helpdesk's badge
+  const [supportRole, setSupportRole] = useState<StaffRole | null>(null);
+  useEffect(() => {
+    if (!cleared || !access?.admin) return;
+    let live = true;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const refresh = () =>
+      supportBadge().then(
+        (b) => {
+          if (!live) return;
+          const mine = b.mine > 0 ? { count: b.mine, label: `${b.mine} assigned to you` } : null;
+          publishBadge('/support/mine', mine);
+          publishBadge('/support/my-problems', mine);
+          const waiting = b.newUnassigned + b.overdue;
+          publishBadge(SUPPORT_HOME, waiting > 0 ? { count: waiting, label: `${b.newUnassigned} new and unassigned, ${b.overdue} overdue` } : null);
+          publishBadge('/support/feedback', b.feedbackNew > 0 ? { count: b.feedbackNew, label: `${b.feedbackNew} new feedback` } : null);
+        },
+        () => undefined // Support not set up, or not on it: no counts
+      );
+    void supportAccess().then((a) => {
+      if (!live) return;
+      setSupportRole(a.role);
+      if (a.error) return;
+      void refresh();
+      timer = setInterval(() => void refresh(), BADGE_EVERY_MS);
+    });
+    return () => {
+      live = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [cleared, access?.admin, publishBadge]);
+
   const signOut = useCallback(async () => {
     sessionStorage.removeItem('isMFAProcess');
     sessionStorage.removeItem('mfaCompleted');
@@ -145,7 +200,7 @@ export default function ConsoleApp() {
 
   return (
     <ConsoleBadgesContext.Provider value={publishBadge}>
-    <ConsoleLayout email={email} role={access.role} badges={badges} onSignOut={() => void signOut()}>
+    <ConsoleLayout email={email} role={access.role} badges={badges} onSignOut={() => void signOut()} extraNav={[supportNav(supportRole)]}>
       <Routes>
         <Route path="/platform/overview" element={<OverviewPage />} />
         <Route path="/platform/organisations" element={<OrganisationsPage />} />
@@ -158,6 +213,10 @@ export default function ConsoleApp() {
         <Route path="/platform/accounting/organisations" element={<AccountingOrganisationsPage />} />
         <Route path="/platform/staff" element={<StaffPage currentUserId={session.user.id} />} />
         <Route path="/platform/settings" element={<PlatformSettingsPage />} />
+        <Route path="/support" element={<Navigate to={supportHome(supportRole)} replace />} />
+        <Route path="/support/tickets/:number" element={<SupportTicketPage />} />
+        <Route path={SUPPORT_SETTINGS_PATH} element={<SupportSettingsPage />} />
+        <Route path="/support/:view" element={<SupportQueuePage />} />
         <Route path="*" element={<Navigate to={HOME} replace />} />
       </Routes>
     </ConsoleLayout>

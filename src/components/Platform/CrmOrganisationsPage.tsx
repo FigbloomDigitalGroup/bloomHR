@@ -12,6 +12,7 @@ import {
   filterOrganisations, getCrmHr, getCrmOrganisation, listCrmOrganisations, registered, setCrmOrganisationStatus, statusOf,
   type CrmAction, type CrmOrganisation, type CrmOrganisationsList, type CrmProblem,
 } from '../../lib/platformCrm';
+import SupportCompanyCard from '../Support/SupportCompanyCard';
 
 // Figbloom CRM's organisations (ERP/CRM_PLATFORM_CONTRACT.md 3): CRM's own summaries (admin, members, invitations, leads,
 // open deals, companies, last activity: counts only, CRM sends no deal values or customer data) with the platform's
@@ -374,6 +375,7 @@ export default function CrmOrganisationsPage() {
                 <span className="font-mono text-[11px]">{viewing.organization_id ?? viewing.platform_organization_id ?? 'not registered yet'}</span>
               </Detail>
             </dl>
+            <SupportCompanyCard tenantId={viewing.platform_tenant_id} />
             {canManage && platformOk && !registered(viewing) && (
               <div className="space-y-2">
                 <p className="flex items-start gap-2 text-xs text-muted-foreground" role="note">

@@ -1,6 +1,7 @@
 import { Bell, Menu } from 'lucide-react';
 import bloomMark from '../../../public/bloom-mark.png';
 import UserProfileDropdown from './UserProfile';
+import StaffHelpLink from './StaffHelpLink';
 import PhoneBackButton from '../Layout/PhoneBackButton';
 import type { SetStaffTab } from './useStaffPortalTab';
 
@@ -37,6 +38,7 @@ export default function StaffMobileHeader({
         <span className="font-sans font-bold text-gray-900 tracking-tight truncate">Staff Portal</span>
       </div>
       <div className="flex items-center gap-1 shrink-0">
+        <StaffHelpLink compact />
         <button
           type="button"
           onClick={onOpenNotifications}
