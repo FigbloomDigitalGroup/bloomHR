@@ -6,7 +6,7 @@
 //   - Switching POS on also switches Accounting on (accountingWithPos), in the same transaction.
 //   - Switching Accounting off while POS is on is refused (409 accounting_required_by_pos). Any refusal from the
 //     platform is passed through as it is ({ error: { code, message } }), so the console shows its message.
-//   - Switching on is status "active"; switching off is status "cancelled". Recorded on the platform as
+//   - Switching on is status "active"; switching off is status "suspended" (a suspended product shows as Off; Switch on sets it back to "active"). Recorded on the platform as
 //     console:<your email>. No admins are sent: the product sets itself up from the company profile and its people
 //     (platform.module.enabled and platform.member.changed).
 //
@@ -84,7 +84,7 @@ export function addProductModuleRoutes(router, { module, product, noun, notFound
       await callPlatform(
         "PUT",
         `/tenants/${encodeURIComponent(id)}/modules/${name}`,
-        { status: on ? "active" : "cancelled", actor_email: caller.email },
+        { status: on ? "active" : "suspended", actor_email: caller.email },
         platformTimeoutMs
       );
       console.log(tag, name, on ? "switched on" : "switched off", "for", id);

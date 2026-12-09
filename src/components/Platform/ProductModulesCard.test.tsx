@@ -17,7 +17,7 @@ vi.mock('../../lib/platformProductModules', async (importOriginal) => ({
     api.switches.push([product, tenant, module, on]);
     if (api.switchError) throw api.switchError;
     const m = { ...api.modules! };
-    m[module] = { on, status: on ? 'active' : 'cancelled' };
+    m[module] = { on, status: on ? 'active' : 'suspended' };
     if (module === 'pos' && on) m.accounting = { on: true, status: 'active' };
     return m;
   },
@@ -71,6 +71,16 @@ describe('ProductModulesCard', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Switch off' }));
     await waitFor(() => expect(api.switches).toEqual([['accounting', 't-1', 'projects', false]]));
     expect(within(await rowOf('Projects')).getByText('Off')).toBeTruthy();
+  });
+
+  it('a suspended product shows Off, and Switch on sets it back on', async () => {
+    api.modules = { ...api.modules!, projects: { on: false, status: 'suspended' } };
+    renderCard();
+    expect(within(await rowOf('Projects')).getByText('Off')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch on Projects for Acme' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch on' }));
+    await waitFor(() => expect(api.switches).toEqual([['accounting', 't-1', 'projects', true]]));
+    expect(within(await rowOf('Projects')).getByText('On')).toBeTruthy();
   });
 
   it("shows the platform's refusal and changes nothing", async () => {
