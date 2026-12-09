@@ -73,6 +73,8 @@ type LeaveType = {
   // Joined in from leave_policies (see current_leave_policies view) and
   // editable via the Leave Type form - see handleSaveLeaveType.
   accrual_method?: 'annual' | 'monthly_cumulative' | 'monthly_non_cumulative' | 'none';
+  /** this type can be taken only once that one is used up (e.g. unpaid sick days after the paid ones) */
+  use_after_type_id?: string | null;
   carry_forward_max_days?: number;
   // carried-over days must be used within this many months of the leave year's start, else they are lost (0 = no limit),
   // and what happens to the days over the cap at the yearly reset (FIG-877)
@@ -632,13 +634,16 @@ const LeaveTypeFormModal = ({
   onClose,
   newLeaveType,
   setNewLeaveType,
-  handleSaveLeaveType
+  handleSaveLeaveType,
+  useAfterOptions = []
 }: {
   isOpen: boolean;
   onClose: () => void;
   newLeaveType: any;
   setNewLeaveType: React.Dispatch<React.SetStateAction<any>>;
   handleSaveLeaveType: (type: LeaveType) => Promise<void>;
+  /** the leave types it can be made to wait for */
+  useAfterOptions?: LeaveType[];
 }) => {
   if (!isOpen) return null;
 
@@ -1023,6 +1028,22 @@ const LeaveTypeFormModal = ({
                 ? "Payroll deducts a day's pay for each day of approved leave of this type."
                 : 'Paid as normal (any half-pay days above are deducted at half a day each).'}
             </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Only once this is used up</label>
+            <select
+              aria-label="Only once this is used up"
+              value={newLeaveType.use_after_type_id || ''}
+              onChange={(e) => setNewLeaveType((prev: any) => ({ ...prev, use_after_type_id: e.target.value || null }))}
+              className="w-full border border-gray-300 rounded-md px-3 py-2 text-xs focus:ring-2 focus:ring-brand/20 focus:border-brand"
+            >
+              <option value="">Any time</option>
+              {useAfterOptions.filter((t) => t.id !== newLeaveType.id && !t.id.startsWith('custom-')).map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-gray-500">E.g. unpaid sick days that can be taken only after the paid sick days are used up.</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2104,6 +2125,7 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             is_continuous: t.is_continuous,
             icon: t.icon,
             paid: t.paid !== false,
+            use_after_type_id: t.use_after_type_id ?? null,
             max_days: policy?.days_allotted ?? undefined,
             accrual_method: policy?.accrual_method || 'none',
             carry_forward_max_days: policy?.carry_forward_max_days ?? 0,
@@ -2478,7 +2500,8 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             is_deductible: type.is_deductible,
             is_continuous: type.is_continuous,
             icon: type.icon,
-            paid: type.paid !== false
+            paid: type.paid !== false,
+            use_after_type_id: type.use_after_type_id || null
           }])
           .select();
 
@@ -2493,7 +2516,8 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             is_deductible: type.is_deductible,
             is_continuous: type.is_continuous,
             icon: type.icon,
-            paid: type.paid !== false
+            paid: type.paid !== false,
+            use_after_type_id: type.use_after_type_id || null
           })
           .eq('id', type.id);
 
@@ -3407,6 +3431,7 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
           newLeaveType={newLeaveType}
           setNewLeaveType={setNewLeaveType}
           handleSaveLeaveType={handleSaveLeaveType}
+          useAfterOptions={leaveTypes.filter((t) => t.is_deductible)}
         />
       )}
       {showHolidayForm && (

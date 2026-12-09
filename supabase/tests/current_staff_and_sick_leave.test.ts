@@ -77,8 +77,14 @@ describe('who still works here', () => {
 });
 
 describe('sick leave per company', () => {
-  it('moves Figbloom Digital Group to 30 days a year, accrued monthly, usable as earned', async () => {
-    expect(await sickPolicy(FIG)).toMatchObject({ accrual_method: 'monthly_cumulative', balance_rule: 'earned' });
+  it('moves Figbloom Digital Group to 30 days a year, accrued monthly, all on full pay, usable from the start of the year', async () => {
+    expect(await sickPolicy(FIG)).toMatchObject({ accrual_method: 'monthly_cumulative', balance_rule: 'full_year' });
+    expect(Number((await one<{ h: string }>(`select p.half_pay_days h from current_leave_policies p join leave_types t on t.id = p.leave_type_id
+      where t.tenant_id = '${FIG}' and t.name = 'Sick Leave'`)).h)).toBe(0);
+    // full year: the whole 30 can be taken now, whatever has accrued so far
+    const free = await one<{ v: string }>(`select leave_available('${FIG}', 'F1', t.id, leave_year_of('${FIG}', current_date), 0) v
+      from leave_types t where t.tenant_id = '${FIG}' and t.name = 'Sick Leave'`);
+    expect(Number(free.v)).toBe(28);
     expect(Number((await sickPolicy(FIG)).days_allotted)).toBe(30);
   });
 
@@ -93,6 +99,28 @@ describe('sick leave per company', () => {
     if (Number(b.earned) === 14) return; // the days granted already cover it: nothing to record
     const adj = await one<{ reason: string }>(`select reason from leave_balance_adjustments where tenant_id = '${FIG}' and change_type = 'allowance_change'`);
     expect(adj.reason).toBe('Sick leave set to 30 days a year, accrued monthly');
+  });
+
+  it('gives Figbloom 15 unpaid sick days, taken only once the paid ones are used up', async () => {
+    const t = await one<{ paid: boolean; days: string; method: string; after: string }>(
+      `select t.paid, p.days_allotted days, p.accrual_method method, a.name after from leave_types t
+       join current_leave_policies p on p.leave_type_id = t.id join leave_types a on a.id = t.use_after_type_id
+       where t.tenant_id = '${FIG}' and t.name = 'Unpaid Sick Leave'`);
+    expect(t).toMatchObject({ paid: false, method: 'annual', after: 'Sick Leave' });
+    expect(Number(t.days)).toBe(15);
+    const apply = (emp: string) => db.query(`insert into leave_application ("Employee Number", name, "Leave Type", "Start Date", "End Date", status, tenant_id)
+      values ('${emp}', '${emp}', 'Unpaid Sick Leave', current_date::text, current_date::text, 'pending', '${FIG}')`);
+    await expect(apply('F1')).rejects.toThrow(/Unpaid Sick Leave can be taken only once Sick Leave is used up: 28 days of it left/);
+    // once the paid days are gone it goes through
+    await db.exec(`update leave_balances set used_days = 30 from leave_types t
+      where t.id = leave_balances.leave_type_id and t.tenant_id = '${FIG}' and t.name = 'Sick Leave' and employee_number = 'F1'`);
+    await expect(apply('F1')).resolves.toBeTruthy();
+  });
+
+  it('other companies have no unpaid sick days unless they add them', async () => {
+    expect((await db.query(`select 1 from leave_types where tenant_id = '${OTHER}' and name = 'Unpaid Sick Leave'`)).rows).toHaveLength(0);
+    await db.exec(`select set_company_unpaid_sick_leave('${OTHER}', 5)`);
+    expect((await db.query(`select 1 from leave_types where tenant_id = '${OTHER}' and name = 'Unpaid Sick Leave' and not paid`)).rows).toHaveLength(1);
   });
 
   it('leaves other companies on the 14 days granted up front', async () => {

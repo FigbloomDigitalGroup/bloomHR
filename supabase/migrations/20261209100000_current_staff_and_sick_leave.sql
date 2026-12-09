@@ -18,7 +18,15 @@
 --    days a year and how they are given (granted up front, or accrued monthly) under Leave > Leave types; this adds
 --    set_company_sick_leave() to change a company's Sick Leave the same way, re-working its balances for the current
 --    leave year, and uses it once for Figbloom Digital Group: 30 days a year, accrued monthly (2.5 days for each month
---    worked), usable as earned. Matched by name; nothing happens if no company, or more than one, has that name.
+--    worked), all on full pay, and usable in full from the start of the year (balance rule "full year": the accrual
+--    then only shows what has been earned so far, and pro-rates joiners and leavers). Plus 15 days of Unpaid Sick
+--    Leave, granted up front, that can be taken only once the paid sick days are used up. Matched by name; nothing
+--    happens if no company, or more than one, has that name.
+--
+-- 3. Leave that can be taken only once another is used up: leave_types.use_after_type_id (Leave > Leave types >
+--    "Only once this is used up"). An application for it is refused while the other type still has days left. Any
+--    company can add its own unpaid sick days this way (a leave type set to Unpaid, which payroll already deducts);
+--    by default there are none. set_company_unpaid_sick_leave() sets it up for one company.
 --
 -- Safe to run again.
 
@@ -160,8 +168,7 @@ begin
   update public.leave_policies p
   set days_allotted = p_days,
       accrual_method = p_method,
-      -- accrued days can be used as they are earned; days granted up front keep the company's rule
-      balance_rule = case when p_method = 'monthly_cumulative' and p.balance_rule = 'full_year' then 'earned' else p.balance_rule end
+      half_pay_days = p.half_pay_days
   where p.id = (select c.id from public.current_leave_policies c where c.leave_type_id = v_type);
 
   -- this leave year's balances, re-worked for people still here (those who left keep theirs, for final dues)
@@ -191,6 +198,82 @@ begin
 end $$;
 revoke all on function public.set_company_sick_leave(uuid, numeric, text) from public, anon, authenticated;
 
+-- ---------------------------------------------------------------------------------------------
+-- 3. leave taken only once another is used up, and unpaid sick days
+-- ---------------------------------------------------------------------------------------------
+alter table public.leave_types add column if not exists use_after_type_id uuid references public.leave_types(id) on delete set null;
+
+create or replace function public.leave_use_after_check() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  t public.leave_types;
+  v_first text;
+  v_method text;
+  v_start date := public.leave_parse_date(new."Start Date");
+  v_left numeric;
+begin
+  if lower(btrim(coalesce(new.status, ''))) = 'rejected' or v_start is null then
+    return new;
+  end if;
+  select * into t from public.leave_types where tenant_id = new.tenant_id and name = btrim(coalesce(new."Leave Type", ''));
+  if t.use_after_type_id is null then
+    return new;
+  end if;
+  select lt.name, c.accrual_method into v_first, v_method
+  from public.leave_types lt left join public.current_leave_policies c on c.leave_type_id = lt.id
+  where lt.id = t.use_after_type_id;
+  if v_method is null or v_method = 'none' then
+    return new;
+  end if;
+  v_left := public.leave_available(new.tenant_id, new."Employee Number", t.use_after_type_id,
+    public.leave_bucket_year(new.tenant_id, v_method, v_start), public.leave_bucket_month(v_method, v_start));
+  if v_left is not null and v_left > 0 then
+    raise exception '% can be taken only once % is used up: % day% of it left', t.name, v_first, trim_scale(v_left),
+      case when v_left = 1 then '' else 's' end using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+drop trigger if exists leave_use_after_check on public.leave_application;
+create trigger leave_use_after_check before insert on public.leave_application
+  for each row execute function public.leave_use_after_check();
+
+-- p_days unpaid sick days a year, granted up front, only after Sick Leave is used up (0 = none)
+create or replace function public.set_company_unpaid_sick_leave(p_tenant uuid, p_days numeric)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_sick uuid;
+  v_type uuid;
+  v_pol uuid;
+begin
+  if p_days is null or p_days < 0 or p_days > 366 then
+    raise exception 'Unpaid sick days a year must be between 0 and 366';
+  end if;
+  select id into v_sick from public.leave_types where tenant_id = p_tenant and name = 'Sick Leave';
+  select id into v_type from public.leave_types where tenant_id = p_tenant and name = 'Unpaid Sick Leave';
+  if p_days = 0 then
+    update public.leave_policies set days_allotted = 0
+    where id = (select c.id from public.current_leave_policies c where c.leave_type_id = v_type);
+    return;
+  end if;
+  if v_type is null then
+    insert into public.leave_types (tenant_id, name, description, is_deductible, is_continuous, icon, paid, use_after_type_id)
+    values (p_tenant, 'Unpaid Sick Leave', 'Sick leave without pay, once the paid sick days are used up', true, true, 'Heart', false, v_sick)
+    returning id into v_type;
+  else
+    update public.leave_types set paid = false, is_deductible = true, use_after_type_id = coalesce(use_after_type_id, v_sick)
+    where id = v_type;
+  end if;
+  select c.id into v_pol from public.current_leave_policies c where c.leave_type_id = v_type;
+  if v_pol is null then
+    insert into public.leave_policies (tenant_id, leave_type_id, days_allotted, accrual_method, carry_forward_max_days, balance_rule, effective_from)
+    values (p_tenant, v_type, p_days, 'annual', 0, 'full_year', make_date(2000, 1, 1));
+  else
+    update public.leave_policies set days_allotted = p_days, accrual_method = 'annual' where id = v_pol;
+  end if;
+end $$;
+revoke all on function public.set_company_unpaid_sick_leave(uuid, numeric) from public, anon, authenticated;
+
 -- Figbloom Digital Group: 30 days a year, accrued monthly. Only when exactly one company has that name.
 do $$
 declare
@@ -200,8 +283,13 @@ begin
   where lower(btrim(t.name)) in ('figbloom digital group', 'figbloom digital group ltd', 'figbloom digital group limited');
   if coalesce(array_length(v_ids, 1), 0) = 1 then
     perform public.set_company_sick_leave(v_ids[1], 30, 'monthly_cumulative');
+    -- all 30 on full pay, usable from the start of the year
+    update public.leave_policies p set half_pay_days = 0, balance_rule = 'full_year'
+    where p.id = (select c.id from public.current_leave_policies c join public.leave_types t on t.id = c.leave_type_id
+                  where t.tenant_id = v_ids[1] and t.name = 'Sick Leave');
+    perform public.set_company_unpaid_sick_leave(v_ids[1], 15);
   else
-    raise notice 'Figbloom Digital Group sick leave NOT changed: % companies have that name. Set it under Leave > Leave types > Sick Leave (30 days a year, accrued monthly).',
+    raise notice 'Figbloom Digital Group sick leave NOT changed: % companies have that name. Set it under Leave > Leave types: Sick Leave 30 days a year, accrued monthly, full year, no half pay; and Unpaid Sick Leave, Unpaid, 15 days granted up front, only once Sick Leave is used up.',
       coalesce(array_length(v_ids, 1), 0);
   end if;
 end $$;
