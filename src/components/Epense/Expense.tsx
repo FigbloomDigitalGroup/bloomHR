@@ -1369,7 +1369,7 @@ const ExpenseModule: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
                     <label className="block text-xs font-medium text-gray-700 mb-2">
                       Employee
                     </label>
-                    <EmployeePicker
+                    <EmployeePicker includeFormer
                       required
                       value={newExpense.employeeId}
                       fallbackLabel={newExpense.employeeFullName}

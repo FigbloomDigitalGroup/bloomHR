@@ -754,7 +754,7 @@ export default function EmploymentStatusModule({ onRefresh, initialSearch = '' }
                             <div className="space-y-4">
                                 <div>
                                     <label className="text-xs font-semibold text-gray-700 block mb-1.5">Employee *</label>
-                                    <EmployeePicker
+                                    <EmployeePicker includeFormer
                                         value={addForm.employeeNumber}
                                         onChange={emp => {
                                             const v = emp?.employeeNumber ?? '';

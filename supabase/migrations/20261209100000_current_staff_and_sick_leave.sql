@@ -61,7 +61,9 @@ language sql stable security definer set search_path = public as $$
     and e.tenant_id = public.current_tenant_id()
     and e."Employee Number" is not null
     and coalesce(e.worker_kind, 'employee') <> 'casual'
-    and public.employee_is_current(e."Status", e."Termination Date")
+    -- people who have left stay for 62 days after their termination date, so their last period's work can be recorded
+    and coalesce(e."Status", '') !~* '(terminat|resign|exit|left|inactive|dismiss)'
+    and coalesce(public.employee_start_date(e."Termination Date") >= current_date - 62, true)
     and (public.manages_work()
          or (e."Employee Number" in (select public.supervised_employee_numbers())
              and e."Employee Number" is distinct from public.current_employee_number()))
@@ -164,13 +166,16 @@ begin
 
   -- this leave year's balances, re-worked for people still here (those who left keep theirs, for final dues)
   for r in
+    -- each balance once, even if an employee number appears twice
     select b.* from public.leave_balances b
-    join public.employees e on e.tenant_id = b.tenant_id and e."Employee Number" = b.employee_number
     where b.tenant_id = p_tenant and b.leave_type_id = v_type and b.year = v_year and b.month = 0
-      and public.employee_is_current(e."Status", e."Termination Date")
+      and exists (select 1 from public.employees e
+                  where e.tenant_id = b.tenant_id and e."Employee Number" = b.employee_number
+                    and public.employee_is_current(e."Status", e."Termination Date"))
   loop
-    v_new := public.leave_seed_days(p_tenant, r.employee_number, p_method,
-      public.leave_entitlement(p_tenant, r.employee_number, v_type, p_days), v_year);
+    -- never lower a balance: days already granted stay (e.g. a leave year that started weeks ago)
+    v_new := greatest(public.leave_seed_days(p_tenant, r.employee_number, p_method,
+      public.leave_entitlement(p_tenant, r.employee_number, v_type, p_days), v_year), r.accrued_days);
     if v_new is distinct from r.accrued_days then
       update public.leave_balances set accrued_days = v_new, updated_at = now() where id = r.id;
       insert into public.leave_balance_adjustments

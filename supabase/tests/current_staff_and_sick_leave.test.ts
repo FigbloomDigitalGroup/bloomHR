@@ -82,13 +82,15 @@ describe('sick leave per company', () => {
     expect(Number((await sickPolicy(FIG)).days_allotted)).toBe(30);
   });
 
-  it('re-works this leave year\'s balance to 2.5 days for each month so far, and records why', async () => {
+  it('re-works this leave year balance to 2.5 days for each month so far (never below what was granted), once', async () => {
     const b = await one<{ accrued_days: string; used_days: string; earned: string }>(
-      `select b.accrued_days, b.used_days, round(30 * leave_months_earned('${FIG}', b.year) / 12.0, 2) earned
+      `select b.accrued_days, b.used_days, greatest(round(30 * leave_months_earned('${FIG}', b.year) / 12.0, 2), 14) earned
        from leave_balances b join leave_types t on t.id = b.leave_type_id
        where b.employee_number = 'F1' and t.name = 'Sick Leave'`);
     expect(Number(b.accrued_days)).toBe(Number(b.earned));
     expect(Number(b.used_days)).toBe(2);
+    expect((await db.query(`select 1 from leave_balance_adjustments where tenant_id = '${FIG}' and change_type = 'allowance_change'`)).rows.length).toBeLessThanOrEqual(1);
+    if (Number(b.earned) === 14) return; // the days granted already cover it: nothing to record
     const adj = await one<{ reason: string }>(`select reason from leave_balance_adjustments where tenant_id = '${FIG}' and change_type = 'allowance_change'`);
     expect(adj.reason).toBe('Sick leave set to 30 days a year, accrued monthly');
   });
