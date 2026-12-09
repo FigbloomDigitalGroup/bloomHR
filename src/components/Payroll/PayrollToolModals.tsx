@@ -110,7 +110,7 @@ export const P9FormGenerator = ({
             <label className="block text-xs font-medium text-gray-700 mb-1">
               Select Employee
             </label>
-            <EmployeePicker
+            <EmployeePicker includeFormer
               value={selectedEmployee}
               allowedNumbers={records.map((r) => r.employee_id)}
               placeholder="Select Employee"

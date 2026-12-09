@@ -1183,7 +1183,7 @@ const StaffLoansReport: React.FC<BaseReportProps> = ({
                   <label className="block text-sm font-semibold text-gray-700 mb-1">
                     Employee
                   </label>
-                  <EmployeePicker
+                  <EmployeePicker includeFormer
                     value={filters.employeeNumber}
                     allowedNumbers={filteredEmployees.map(employee => employee['Employee Number'])}
                     placeholder="All Employees"

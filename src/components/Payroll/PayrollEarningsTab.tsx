@@ -440,7 +440,7 @@ export default function PayrollEarningsTab({ payPeriod, periodLabel, onChanged, 
             <div className="text-xs font-bold text-ink">{form.id ? 'Edit earning' : 'Add an earning'}</div>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div className="md:col-span-2">
-                <EmployeePicker
+                <EmployeePicker includeFormer
                   label="Employee"
                   value={form.employee_number}
                   onChange={(e) => setForm({ ...form, employee_number: e?.employeeNumber ?? '' })}

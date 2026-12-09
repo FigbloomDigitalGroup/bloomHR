@@ -1,0 +1,113 @@
+// @vitest-environment node
+//
+// People who have left drop out of current-staff lists and stop earning leave; each company sets its own sick leave,
+// and Figbloom Digital Group is moved to 30 days a year accrued monthly (migration 20261209100000).
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { PGlite } from '@electric-sql/pglite';
+import { asUser, bootDb } from './db';
+
+const FIG = '00000000-0000-0000-0000-0000000f1600';
+const OTHER = '00000000-0000-0000-0000-0000000f1601';
+const USER = '00000000-0000-0000-0000-0000000f1602';
+const MIGRATION = '20261209100000_current_staff_and_sick_leave.sql';
+
+let db: PGlite;
+const one = async <T = Record<string, unknown>>(sql: string) => (await db.query<T>(sql)).rows[0];
+
+beforeAll(async () => {
+  db = await bootDb({
+    file: MIGRATION,
+    seed: async (d) => {
+      await d.exec(`
+        insert into tenants (id, name, slug, plan) values ('${FIG}', 'Figbloom Digital Group', 'fdg-test', 'trial'),
+                                                          ('${OTHER}', 'Other Co', 'other-test', 'trial');
+        select seed_default_leave_types('${FIG}');
+        select seed_default_leave_types('${OTHER}');
+        insert into employees ("Employee Number", "First Name", "Last Name", "Start Date", "Status", "Termination Date", tenant_id) values
+          ('F1', 'Faith', 'Here', '2020-01-01', 'Active', null, '${FIG}'),
+          ('F2', 'Fred', 'Gone', '2020-01-01', 'Active', '2026-03-15', '${FIG}'),
+          ('F3', 'Fiona', 'Resigned', '2020-01-01', 'Resigned', null, '${FIG}'),
+          ('F4', 'Felix', 'Leaving', '2020-01-01', 'Active', '2999-01-31', '${FIG}');
+        -- this leave year's sick leave as granted up front before the change
+        insert into leave_balances (tenant_id, employee_number, leave_type_id, year, month, accrued_days, used_days)
+        select '${FIG}', 'F1', id, leave_year_of('${FIG}', current_date), 0, 14, 2 from leave_types where tenant_id = '${FIG}' and name = 'Sick Leave';
+      `);
+    },
+  });
+  await db.exec(`
+    insert into auth.users (id, email) values ('${USER}', 'u@fdg.test');
+    insert into user_profiles (user_id, email, role, tenant_id) values ('${USER}', 'u@fdg.test', 'STAFF', '${FIG}');
+  `);
+}, 120000);
+
+const sickPolicy = (tenant: string) =>
+  one<{ days_allotted: string; accrual_method: string; balance_rule: string }>(
+    `select p.days_allotted, p.accrual_method, p.balance_rule from current_leave_policies p
+     join leave_types t on t.id = p.leave_type_id where t.tenant_id = '${tenant}' and t.name = 'Sick Leave'`);
+
+describe('who still works here', () => {
+  it('has left when the status says so or the termination date is today or past', async () => {
+    const is = async (status: string | null, ended: string | null) =>
+      (await one<{ v: boolean }>(`select employee_is_current(${status ? `'${status}'` : 'null'}, ${ended ? `'${ended}'` : 'null'}) v`)).v;
+    expect(await is('Active', null)).toBe(true);
+    expect(await is('Active', '2999-01-01')).toBe(true);
+    expect(await is(null, 'not a date')).toBe(true);
+    expect(await is('Active', '2020-01-01')).toBe(false);
+    expect(await is('Active', (await one<{ d: string }>('select current_date::text d')).d)).toBe(false);
+    expect(await is('Terminated', null)).toBe(false);
+    expect(await is('Dismissed', null)).toBe(false);
+  });
+
+  it('the staff portal directory leaves them out; the termination dates are there for the pickers', async () => {
+    await asUser(db, USER, async () => {
+      const people = (await db.query<{ employee_number: string }>('select employee_number from company_directory()')).rows.map((r) => r.employee_number);
+      expect(people.sort()).toEqual(['F1', 'F4']);
+      const ends = (await db.query<{ 'Employee Number': string }>('select "Employee Number" from employee_termination_dates')).rows;
+      expect(ends.map((r) => r['Employee Number']).sort()).toEqual(['F2', 'F4']);
+    });
+  });
+
+  it('leave stops building up the month they leave', async () => {
+    // left 15 March 2026: January to March of a calendar leave year
+    expect(Number((await one<{ v: string }>(`select leave_year_allowance('${FIG}', 'F2', 24, 2026, 12) v`)).v)).toBe(6);
+    expect(Number((await one<{ v: string }>(`select leave_year_allowance('${FIG}', 'F2', 24, 2027, 12) v`)).v)).toBe(0);
+    expect(Number((await one<{ v: string }>(`select leave_year_allowance('${FIG}', 'F1', 24, 2026, 12) v`)).v)).toBe(24);
+    expect(Number((await one<{ v: string }>(`select leave_year_allowance('${FIG}', 'F4', 24, 2026, 12) v`)).v)).toBe(24);
+  });
+});
+
+describe('sick leave per company', () => {
+  it('moves Figbloom Digital Group to 30 days a year, accrued monthly, usable as earned', async () => {
+    expect(await sickPolicy(FIG)).toMatchObject({ accrual_method: 'monthly_cumulative', balance_rule: 'earned' });
+    expect(Number((await sickPolicy(FIG)).days_allotted)).toBe(30);
+  });
+
+  it('re-works this leave year\'s balance to 2.5 days for each month so far, and records why', async () => {
+    const b = await one<{ accrued_days: string; used_days: string; earned: string }>(
+      `select b.accrued_days, b.used_days, round(30 * leave_months_earned('${FIG}', b.year) / 12.0, 2) earned
+       from leave_balances b join leave_types t on t.id = b.leave_type_id
+       where b.employee_number = 'F1' and t.name = 'Sick Leave'`);
+    expect(Number(b.accrued_days)).toBe(Number(b.earned));
+    expect(Number(b.used_days)).toBe(2);
+    const adj = await one<{ reason: string }>(`select reason from leave_balance_adjustments where tenant_id = '${FIG}' and change_type = 'allowance_change'`);
+    expect(adj.reason).toBe('Sick leave set to 30 days a year, accrued monthly');
+  });
+
+  it('leaves other companies on the 14 days granted up front', async () => {
+    expect(await sickPolicy(OTHER)).toMatchObject({ accrual_method: 'annual', balance_rule: 'full_year' });
+    expect(Number((await sickPolicy(OTHER)).days_allotted)).toBe(14);
+  });
+
+  it('can be set back to granted up front, and refuses anything else', async () => {
+    await db.exec(`select set_company_sick_leave('${OTHER}', 21, 'annual')`);
+    expect(Number((await sickPolicy(OTHER)).days_allotted)).toBe(21);
+    await expect(db.query(`select set_company_sick_leave('${OTHER}', 21, 'weekly')`)).rejects.toThrow(/granted up front/);
+    await expect(db.query(`select set_company_sick_leave('${OTHER}', 0, 'annual')`)).rejects.toThrow(/between 1 and 366/);
+  });
+
+  it('is not open to signed-in users directly', async () => {
+    await asUser(db, USER, async () => {
+      await expect(db.query(`select set_company_sick_leave('${FIG}', 5, 'annual')`)).rejects.toThrow(/permission denied/);
+    });
+  });
+});

@@ -26,6 +26,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '../../lib/supabase';
 import { fetchAll } from '../../lib/fetchAll';
+import { isCurrentStaff } from '../../lib/employeeStatus';
 import FigbloomLoader from '../UI/FigbloomLoader';
 
 interface LeaveSchedulerProps {
@@ -131,7 +132,8 @@ const LeaveScheduler = ({ selectedTown, onSelectDate, onAssignLeave }: LeaveSche
                 .range(from, to));
 
             // Sort employees by name (Accessing correct columns)
-            const sortedEmps = (empData || []).sort((a, b) =>
+            // only current staff get a row on the calendar
+            const sortedEmps = (empData || []).filter((e: any) => isCurrentStaff(e)).sort((a, b) =>
                 (a["First Name"] || '').localeCompare(b["First Name"] || '')
             );
 

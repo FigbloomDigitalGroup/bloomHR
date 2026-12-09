@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { employmentState, inEmployeeView, localToday } from './employeeStatus';
+import { employmentState, inEmployeeView, isCurrentStaff, localToday } from './employeeStatus';
 
 const TODAY = '2026-11-13';
 
@@ -33,6 +33,24 @@ describe('inEmployeeView', () => {
     expect(list.filter((e) => inEmployeeView(e, 'current', TODAY))).toEqual([current, leaving]);
     expect(list.filter((e) => inEmployeeView(e, 'former', TODAY))).toEqual([former]);
     expect(list.filter((e) => inEmployeeView(e, 'all', TODAY))).toEqual(list);
+  });
+});
+
+describe('isCurrentStaff', () => {
+  it('drops anyone whose termination date is today or past, or whose status says they left', () => {
+    expect(isCurrentStaff({ Status: 'Active', 'Termination Date': '2026-11-03' }, TODAY)).toBe(false);
+    expect(isCurrentStaff({ Status: 'Active', 'Termination Date': '2026-11-13' }, TODAY)).toBe(false);
+    expect(isCurrentStaff({ Status: 'Terminated' }, TODAY)).toBe(false);
+    expect(isCurrentStaff({ Status: 'Resigned' }, TODAY)).toBe(false);
+    expect(isCurrentStaff({ status: 'Dismissed' }, TODAY)).toBe(false);
+    expect(isCurrentStaff({ status: 'Active', terminationDate: '2026-01-01' }, TODAY)).toBe(false);
+  });
+
+  it('keeps current staff and those leaving later', () => {
+    expect(isCurrentStaff({ Status: 'Active' }, TODAY)).toBe(true);
+    expect(isCurrentStaff({ Status: 'Probation', 'Termination Date': '2026-11-14' }, TODAY)).toBe(true);
+    expect(isCurrentStaff({ Status: 'Active', 'Termination Date': 'not a date' }, TODAY)).toBe(true);
+    expect(isCurrentStaff({}, TODAY)).toBe(true);
   });
 });
 

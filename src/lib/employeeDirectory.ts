@@ -24,6 +24,8 @@ export interface DirectoryEmployee {
   reportsToId: string | null;
   photo: string;
   status: string;
+  /** "Termination Date" as stored ('' when none): with status, whether they still work here (isCurrentStaff). */
+  terminationDate?: string;
 }
 
 type DirectoryRow = Record<string, string | null>;
@@ -51,6 +53,7 @@ export const toDirectoryEmployee = (row: DirectoryRow): DirectoryEmployee => {
     reportsToId: row.reports_to_id || null,
     photo: (row['Profile Image'] || '').trim(),
     status: (row['Status'] || '').trim(),
+    terminationDate: (row['Termination Date'] || '').trim(),
   };
 };
 
@@ -114,8 +117,18 @@ export const loadEmployeeDirectory = async (): Promise<DirectoryEmployee[]> => {
   }
   if (error) throw error;
 
+  // when people leave (employee_termination_dates), so pickers can offer current staff only. Without it (a database
+  // without the view yet) everyone is treated as current, as before.
+  const ends = await fetchAllResult((from, to) =>
+    supabase.from('employee_termination_dates').select('"Employee Number", "Termination Date"').order('Employee Number').range(from, to)
+  );
+  if (ends.error) console.warn('employee_termination_dates could not be read:', ends.error);
+  const endOf = new Map(
+    ((ends.data || []) as unknown as DirectoryRow[]).map((r) => [String(r['Employee Number'] ?? '').trim(), r['Termination Date'] || null])
+  );
+
   return ((data || []) as unknown as DirectoryRow[])
-    .map(toDirectoryEmployee)
+    .map((row) => toDirectoryEmployee({ ...row, 'Termination Date': row['Termination Date'] ?? endOf.get(String(row['Employee Number'] ?? '').trim()) ?? null }))
     .filter((e) => e.employeeNumber);
 };
 
