@@ -1,6 +1,6 @@
 import toast from 'react-hot-toast';
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { OverCap, employeeJoined, isYearlyMethod, leaveMonthOf, leaveYearOf, yearAllowance } from '../../lib/leaveAccrual';
+import { OverCap, accrualHint, employeeJoined, isYearlyMethod, leaveMonthOf, leaveYearOf, yearAllowance } from '../../lib/leaveAccrual';
 import LeaveYearSetting from './LeaveYearSetting';
 import LeaveForfeitReport from './LeaveForfeitReport';
 import { loadLeaveYearSettings } from '../../lib/leaveYearDb';
@@ -53,6 +53,7 @@ import LeaveScheduler from './LeaveScheduler';
 import ApprovalChain from '../Approvals/ApprovalChain';
 import { ApprovalChain as ApprovalChainData, loadApprovalChains } from '../../lib/approvals';
 import { PageHeader, StatCard, Card, TabBar, Button, EmptyState, Modal } from '../UI';
+import { isCurrentStaff } from '../../lib/employeeStatus';
 import FigbloomLoader, { LoaderBlock } from '../UI/FigbloomLoader';
 
 // Initialize Supabase client
@@ -72,6 +73,8 @@ type LeaveType = {
   // Joined in from leave_policies (see current_leave_policies view) and
   // editable via the Leave Type form - see handleSaveLeaveType.
   accrual_method?: 'annual' | 'monthly_cumulative' | 'monthly_non_cumulative' | 'none';
+  /** this type can be taken only once that one is used up (e.g. unpaid sick days after the paid ones) */
+  use_after_type_id?: string | null;
   carry_forward_max_days?: number;
   // carried-over days must be used within this many months of the leave year's start, else they are lost (0 = no limit),
   // and what happens to the days over the cap at the yearly reset (FIG-877)
@@ -631,13 +634,16 @@ const LeaveTypeFormModal = ({
   onClose,
   newLeaveType,
   setNewLeaveType,
-  handleSaveLeaveType
+  handleSaveLeaveType,
+  useAfterOptions = []
 }: {
   isOpen: boolean;
   onClose: () => void;
   newLeaveType: any;
   setNewLeaveType: React.Dispatch<React.SetStateAction<any>>;
   handleSaveLeaveType: (type: LeaveType) => Promise<void>;
+  /** the leave types it can be made to wait for */
+  useAfterOptions?: LeaveType[];
 }) => {
   if (!isOpen) return null;
 
@@ -689,7 +695,7 @@ const LeaveTypeFormModal = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">
-                Maximum Days
+                Days a year
               </label>
               <input
                 type="number"
@@ -733,7 +739,7 @@ const LeaveTypeFormModal = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">
-                Accrual Method
+                How the days are given
               </label>
               <select
                 value={newLeaveType.accrual_method || 'annual'}
@@ -744,11 +750,12 @@ const LeaveTypeFormModal = ({
                 }))}
                 className="w-full border border-gray-300 rounded-md px-3 py-2 text-xs focus:ring-2 focus:ring-brand/20 focus:border-brand"
               >
-                <option value="annual">Annual (whole allowance at the start of the leave year)</option>
-                <option value="monthly_cumulative">Earned monthly, builds up over the leave year</option>
+                <option value="annual">Granted up front (all the days at the start of the leave year)</option>
+                <option value="monthly_cumulative">Accrued monthly (earned for each month worked, builds up over the year)</option>
                 <option value="monthly_non_cumulative">Monthly (resets every month, no carry-over)</option>
                 <option value="none">None (not accrual-based)</option>
               </select>
+              <p className="mt-1 text-[11px] text-gray-500">{accrualHint(newLeaveType.accrual_method, newLeaveType.max_days)}</p>
             </div>
 
             <div>
@@ -1021,6 +1028,22 @@ const LeaveTypeFormModal = ({
                 ? "Payroll deducts a day's pay for each day of approved leave of this type."
                 : 'Paid as normal (any half-pay days above are deducted at half a day each).'}
             </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Only once this is used up</label>
+            <select
+              aria-label="Only once this is used up"
+              value={newLeaveType.use_after_type_id || ''}
+              onChange={(e) => setNewLeaveType((prev: any) => ({ ...prev, use_after_type_id: e.target.value || null }))}
+              className="w-full border border-gray-300 rounded-md px-3 py-2 text-xs focus:ring-2 focus:ring-brand/20 focus:border-brand"
+            >
+              <option value="">Any time</option>
+              {useAfterOptions.filter((t) => t.id !== newLeaveType.id && !t.id.startsWith('custom-')).map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-gray-500">E.g. unpaid sick days that can be taken only after the paid sick days are used up.</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1897,11 +1920,12 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
   useEffect(() => {
     const fetchEmployees = async () => {
       try {
-        // every employee, a page at a time (one request is capped at 1000 rows)
+        // every employee, a page at a time (one request is capped at 1000 rows). Only current staff: people who have
+        // left are not offered for new leave, and get no balances (their past applications still show)
         const data = await fetchAll((from, to) =>
           supabase.from('employees').select('*').order('First Name').order('"Employee Number"').order('id').range(from, to)
         );
-        setEmployees(data);
+        setEmployees(data.filter((e: Employee) => isCurrentStaff(e as { Status?: string | null; 'Termination Date'?: string | null })));
       } catch (err) {
         console.error('Error fetching employees:', err);
       }
@@ -2030,7 +2054,8 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
         }
 
         const employeeByNumber = new Map(employees.map(e => [e["Employee Number"], e]));
-        const balances: EmployeeLeaveBalance[] = [...existingRows, ...bootstrapped].map((row: any) => {
+        // balances of people who have left stay in the database (final dues, audit) but are not listed here
+        const balances: EmployeeLeaveBalance[] = [...existingRows, ...bootstrapped].filter((row: any) => employeeByNumber.has(row.employee_number)).map((row: any) => {
           const employee = employeeByNumber.get(row.employee_number);
           const leaveType = deductibleLeaveTypes.find(lt => lt.id === row.leave_type_id);
           const isMonthly = leaveType?.accrual_method === 'monthly_non_cumulative';
@@ -2100,6 +2125,7 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             is_continuous: t.is_continuous,
             icon: t.icon,
             paid: t.paid !== false,
+            use_after_type_id: t.use_after_type_id ?? null,
             max_days: policy?.days_allotted ?? undefined,
             accrual_method: policy?.accrual_method || 'none',
             carry_forward_max_days: policy?.carry_forward_max_days ?? 0,
@@ -2474,7 +2500,8 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             is_deductible: type.is_deductible,
             is_continuous: type.is_continuous,
             icon: type.icon,
-            paid: type.paid !== false
+            paid: type.paid !== false,
+            use_after_type_id: type.use_after_type_id || null
           }])
           .select();
 
@@ -2489,7 +2516,8 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             is_deductible: type.is_deductible,
             is_continuous: type.is_continuous,
             icon: type.icon,
-            paid: type.paid !== false
+            paid: type.paid !== false,
+            use_after_type_id: type.use_after_type_id || null
           })
           .eq('id', type.id);
 
@@ -3403,6 +3431,7 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
           newLeaveType={newLeaveType}
           setNewLeaveType={setNewLeaveType}
           handleSaveLeaveType={handleSaveLeaveType}
+          useAfterOptions={leaveTypes.filter((t) => t.is_deductible)}
         />
       )}
       {showHolidayForm && (

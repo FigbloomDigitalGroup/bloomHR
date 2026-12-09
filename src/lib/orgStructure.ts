@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { isCurrentStaff } from './employeeStatus';
 import type { DirectoryEmployee } from './employeeDirectory';
 
 /**
@@ -171,4 +172,4 @@ export const departmentNames = (departments: Department[]): string[] =>
   departments.filter((d) => d.active).map((d) => d.name).sort((a, b) => a.localeCompare(b));
 
 /** Someone who has left is not on the organogram. */
-export const isCurrentEmployee = (e: DirectoryEmployee) => !/terminat|resign|exit|left/i.test(e.status);
+export const isCurrentEmployee = (e: DirectoryEmployee) => isCurrentStaff(e);

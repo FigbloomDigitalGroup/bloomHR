@@ -5,6 +5,7 @@ import { kenyaPayslipResult } from '../payroll/countries/kenya';
 import { currencyOf } from '../payroll/currency';
 import { isContractorSlip } from '../payrollExports';
 import type { Rates } from '../statutoryCalc';
+import { isCurrentStaff } from '../employeeStatus';
 import { sheetName } from '../xlsxExport';
 
 // Reports across countries (FIG-905 stage 5). A company with staff in Kenya, Tanzania and Uganda sees one group view,
@@ -131,7 +132,8 @@ export function countByPlace(items: { place: Place; weight?: number }[]): Breakd
 }
 
 /** Someone still with the company (not terminated, resigned, exited or inactive). */
-export const isCurrentEmployee = (e: Row) => !/terminat|resign|exit|left|inactive|dismiss/i.test(text(e.Status));
+export const isCurrentEmployee = (e: Row) =>
+  isCurrentStaff({ Status: text(e.Status), 'Termination Date': text(e['Termination Date']) });
 
 /** The month ("2026-10") a date is in, or '' (accepts 2026-10-05, 2026-10-05T..., 05/10/2026 and what Date can read). */
 export function monthOf(value: unknown): string {

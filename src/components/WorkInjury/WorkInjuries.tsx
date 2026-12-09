@@ -477,7 +477,7 @@ function CaseEditor({ initial, saved, cover, onClose, onSaved }: {
           <h3 className="m-0 mb-2 text-[13px] font-bold text-ink">The accident</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
-              <EmployeePicker label="Injured employee" value={draft.employee_number} required fallbackLabel={saved?.employee_name ?? undefined}
+              <EmployeePicker includeFormer label="Injured employee" value={draft.employee_number} required fallbackLabel={saved?.employee_name ?? undefined}
                 onChange={(e) => pickEmployee(e?.employeeNumber ?? '')} />
             </div>
             <div>

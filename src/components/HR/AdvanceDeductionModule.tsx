@@ -403,7 +403,7 @@ export default function AdvanceDeductionModule({ onRefresh }: { onRefresh?: () =
                             <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">Employee</label>
-                                    <EmployeePicker value={form.employeeNumber}
+                                    <EmployeePicker includeFormer value={form.employeeNumber}
                                         onChange={emp => setForm(f => ({ ...f, employeeNumber: emp?.employeeNumber ?? '' }))} />
                                 </div>
 

@@ -67,7 +67,7 @@ function StartExitModal({ open, onClose, onStarted }: { open: boolean; onClose: 
             </button>
           ))}
         </div>
-        <EmployeePicker label="Employee" value={employee} onChange={(e) => setEmployee(e?.employeeNumber ?? '')} required />
+        <EmployeePicker includeFormer label="Employee" value={employee} onChange={(e) => setEmployee(e?.employeeNumber ?? '')} required />
         {kind === 'termination' && (
           <div>
             <label htmlFor="exit-category" className="block text-xs font-semibold text-ink mb-1">Reason</label>

@@ -80,5 +80,29 @@ export type AccrualMethod = 'annual' | 'monthly_cumulative' | 'monthly_non_cumul
 /** Methods whose balance is for the whole year, and so can carry days forward and send year-end reminders. */
 export const isYearlyMethod = (method: string | undefined): boolean => method === 'annual' || method === 'monthly_cumulative';
 
+const dayCount = (n: number) => `${Number(n.toFixed(2))} day${n === 1 ? '' : 's'}`;
+
+/**
+ * Plain words under "How the days are given" on a leave type (Leave > Leave types > edit), e.g. for sick leave
+ * "30 days a year accrued monthly: 2.5 days for each month worked."
+ */
+export function accrualHint(method: string | null | undefined, perYear: number | null | undefined): string {
+  const yearly = Number(perYear) > 0 ? Number(perYear) : 0;
+  switch (method || 'annual') {
+    case 'monthly_cumulative':
+      return yearly
+        ? `${dayCount(yearly)} a year accrued monthly: ${dayCount(yearly / 12)} for each month worked.`
+        : 'Earned for each month worked: set the days a year.';
+    case 'annual':
+      return yearly
+        ? `All ${dayCount(yearly)} are available at the start of the leave year (less for someone who joins during it).`
+        : 'All the days are available at the start of the leave year.';
+    case 'monthly_non_cumulative':
+      return 'A fresh allowance every month; unused days do not carry over.';
+    default:
+      return 'Not counted against a balance.';
+  }
+}
+
 /** What happens to the days over the carry-forward cap at the yearly reset. */
 export type OverCap = 'forfeit' | 'pay_out';

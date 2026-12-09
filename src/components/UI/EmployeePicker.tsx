@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, X } from 'lucide-react';
 import { useEmployeeDirectory } from '../../hooks/useEmployeeDirectory';
 import { DirectoryEmployee, employeeDetail, employeeLabel, matchEmployees } from '../../lib/employeeDirectory';
+import { isCurrentStaff } from '../../lib/employeeStatus';
 
 const MAX_RESULTS = 50;
 
@@ -26,6 +27,11 @@ interface EmployeePickerProps {
   allowedNumbers?: Array<string | number>;
   /** Shown when `value` is set but that person is not in the directory (older records). */
   fallbackLabel?: string;
+  /**
+   * Also offer people who have left (a termination date today or past, or a leaver status). Off by default: pickers
+   * are for current staff. Turn it on where history matters (payroll, final dues, loans, reports, exits).
+   */
+  includeFormer?: boolean;
   className?: string;
 }
 
@@ -48,6 +54,7 @@ export default function EmployeePicker({
   filter,
   allowedNumbers,
   fallbackLabel,
+  includeFormer = false,
   className = '',
 }: EmployeePickerProps) {
   const autoId = useId();
@@ -67,13 +74,13 @@ export default function EmployeePicker({
   // joined so a fresh array with the same contents each render does not rebuild the list
   const allowedKey = allowedNumbers ? allowedNumbers.map(String).join('|') : null;
   const pool = useMemo(() => {
-    let list = employees;
+    let list = includeFormer ? employees : employees.filter((e) => isCurrentStaff(e));
     if (allowedKey !== null) {
       const allowed = new Set(allowedKey.split('|'));
       list = list.filter((e) => allowed.has(e.employeeNumber));
     }
     return filter ? list.filter(filter) : list;
-  }, [employees, filter, allowedKey]);
+  }, [employees, filter, allowedKey, includeFormer]);
   const selected = useMemo(
     () => (value ? employees.find((e) => e.employeeNumber === String(value)) || null : null),
     [employees, value]

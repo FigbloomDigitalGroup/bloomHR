@@ -35,3 +35,22 @@ export function inEmployeeView(e: StatusFields, view: EmployeeView, today: strin
   const former = employmentState(e, today) === 'former';
   return view === 'former' ? former : !former;
 }
+
+/** Status words that mean someone no longer works here, however HR typed them. */
+const LEFT_STATUS = /terminat|resign|exit|left|inactive|dismiss/i;
+
+/**
+ * Whether someone belongs in the lists, pickers, balances and reports meant for current staff (leave, tasks, teams,
+ * assignments): not when their Status says they left, nor once their Termination Date is today or past. Stricter than
+ * employmentState, which lets a leaver sign in on their last day. History screens (payroll history, final dues, audit,
+ * former employees) keep everyone.
+ */
+export function isCurrentStaff(
+  e: { Status?: string | null; status?: string | null; 'Termination Date'?: string | null; terminationDate?: string | null; hasLeft?: boolean },
+  today: string = localToday()
+): boolean {
+  if (e.hasLeft) return false;
+  if (LEFT_STATUS.test(String(e.Status ?? e.status ?? ''))) return false;
+  const ended = String(e['Termination Date'] ?? e.terminationDate ?? '').trim().slice(0, 10);
+  return !(/^\d{4}-\d{2}-\d{2}$/.test(ended) && ended <= today);
+}

@@ -655,7 +655,7 @@ export default function LoansAdmin() {
             <div className="space-y-3">
               <div>
                 <label className="block text-[12px] font-semibold text-ink mb-1">Employee</label>
-                <EmployeePicker value={creating.employeeNumber} onChange={(emp) => setCreating({ ...creating, employeeNumber: emp?.employeeNumber ?? '' })} />
+                <EmployeePicker includeFormer value={creating.employeeNumber} onChange={(emp) => setCreating({ ...creating, employeeNumber: emp?.employeeNumber ?? '' })} />
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block">

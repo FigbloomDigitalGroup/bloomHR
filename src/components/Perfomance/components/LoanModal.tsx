@@ -286,7 +286,7 @@ const LoanModal: React.FC<LoanModalProps> = ({ loan, onClose, onSave, clients, e
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Loan Officer*</label>
-              <EmployeePicker
+              <EmployeePicker includeFormer
                 value={formData.loan_officer}
                 allowedNumbers={employees.map(emp => emp["Employee Number"])}
                 placeholder="Select Loan Officer"

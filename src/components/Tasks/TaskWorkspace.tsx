@@ -20,6 +20,7 @@ import TaskCreateModal from './TaskCreateModal';
 import ProjectModal from './ProjectModal';
 import LabelsModal from './LabelsModal';
 import TemplatesPanel from './TemplatesPanel';
+import { isCurrentStaff } from '../../lib/employeeStatus';
 import type { MentionPerson } from './MentionInput';
 
 type Scope = 'my' | 'all' | 'templates' | `project:${string}`;
@@ -100,7 +101,7 @@ export default function TaskWorkspace({ mode, teamNumbers, initialOpenId = null 
   const nameOf = useCallback((n: string | null) => (n ? byNumber.get(n)?.fullName ?? n : 'Unassigned'), [byNumber]);
   const myDepartment = viewer?.employeeNumber ? byNumber.get(viewer.employeeNumber)?.departmentId ?? null : null;
   const people = useMemo<MentionPerson[]>(
-    () => employees.filter((e) => !/terminat|resign|exit|left/i.test(e.status)).map((e) => ({ number: e.employeeNumber, name: e.fullName, detail: e.jobTitle })),
+    () => employees.filter((e) => isCurrentStaff(e)).map((e) => ({ number: e.employeeNumber, name: e.fullName, detail: e.jobTitle })),
     [employees]
   );
 

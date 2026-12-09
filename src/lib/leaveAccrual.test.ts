@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { earnedToDate, employeeJoined, isYearlyMethod, serviceMonths, yearAllowance } from './leaveAccrual';
+import { accrualHint, earnedToDate, employeeJoined, isYearlyMethod, serviceMonths, yearAllowance } from './leaveAccrual';
 
 describe('earnedToDate', () => {
   it('24 days a year is 2 a month', () => {
@@ -52,5 +52,17 @@ describe('counting from when someone joined', () => {
     expect(yearAllowance(21, oct, 2026, 12)).toBe(5.25);
     expect(yearAllowance(14, employeeJoined({ 'Contract Start Date': '2026-07-20' }), 2026, 12)).toBe(7);
     expect(yearAllowance(21, null, 2026, 12)).toBe(21);
+  });
+});
+
+describe('accrualHint', () => {
+  it('shows the days earned for each month worked', () => {
+    expect(accrualHint('monthly_cumulative', 30)).toBe('30 days a year accrued monthly: 2.5 days for each month worked.');
+    expect(accrualHint('monthly_cumulative', 21)).toBe('21 days a year accrued monthly: 1.75 days for each month worked.');
+  });
+
+  it('says granted-up-front days are there at the start of the year', () => {
+    expect(accrualHint('annual', 14)).toBe('All 14 days are available at the start of the leave year (less for someone who joins during it).');
+    expect(accrualHint(undefined, undefined)).toBe('All the days are available at the start of the leave year.');
   });
 });

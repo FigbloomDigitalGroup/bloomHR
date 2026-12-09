@@ -6,6 +6,9 @@ const staff = [
   toDirectoryEmployee({ 'Employee Number': '001', 'First Name': 'Wanjiru', 'Last Name': 'Kamau', 'Job Title': 'Software Engineer', Town: 'Nairobi' }),
   toDirectoryEmployee({ 'Employee Number': '005', 'First Name': 'Mike', 'Last Name': 'Otieno', 'Job Title': 'Accountant', Town: 'Kisumu' }),
   toDirectoryEmployee({ 'Employee Number': '012', 'First Name': 'Michael', 'Last Name': 'Mwangi', 'Job Title': 'HR Manager', Town: 'Nakuru' }),
+  // people who have left: by status, and by a termination date that has passed
+  toDirectoryEmployee({ 'Employee Number': '020', 'First Name': 'Zawadi', 'Last Name': 'Left', 'Job Title': 'Driver', Status: 'Terminated' }),
+  toDirectoryEmployee({ 'Employee Number': '021', 'First Name': 'Zuberi', 'Last Name': 'Gone', 'Job Title': 'Driver', 'Termination Date': '2020-01-31' }),
 ];
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
@@ -81,6 +84,26 @@ describe('EmployeePicker', () => {
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'wanjiru' } });
     await waitFor(() => expect(screen.queryAllByRole('option')).toHaveLength(0));
+  });
+
+  it('offers current staff only, unless the screen keeps history (includeFormer)', async () => {
+    const { unmount } = render(<EmployeePicker label="Employee" value="" onChange={() => {}} />);
+    let input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'driver' } });
+    await screen.findByText(/No employees match "driver"/);
+    unmount();
+
+    render(<EmployeePicker label="Employee" value="" onChange={() => {}} includeFormer />);
+    input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'driver' } });
+    expect(await screen.findAllByRole('option')).toHaveLength(2);
+  });
+
+  it('still shows a saved choice of someone who has since left', () => {
+    render(<EmployeePicker label="Employee" value="020" onChange={() => {}} />);
+    expect((screen.getByRole('combobox') as HTMLInputElement).value).toBe('Zawadi Left (020)');
   });
 
   it('only offers the employees a screen was scoped to (allowedNumbers)', async () => {

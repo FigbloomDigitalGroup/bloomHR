@@ -336,7 +336,7 @@ export default function PayrollPayItemsTab({ onChanged, draftNotice, rates, canE
               )}
               {form.applies_to === 'chosen' && (
                 <div className="sm:col-span-2 space-y-1.5">
-                  <EmployeePicker
+                  <EmployeePicker includeFormer
                     label="Add a person (employees and casual workers)"
                     value={null}
                     filter={(e) => !form.employee_numbers.includes(e.employeeNumber)}

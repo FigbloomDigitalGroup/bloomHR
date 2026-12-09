@@ -24,6 +24,10 @@ export interface DirectoryEmployee {
   reportsToId: string | null;
   photo: string;
   status: string;
+  /** "Termination Date" as stored, when the row has it ('' when none): with status, whether they still work here. */
+  terminationDate?: string;
+  /** They have left (former_employee_numbers): the directory knows this without seeing termination dates. */
+  hasLeft?: boolean;
 }
 
 type DirectoryRow = Record<string, string | null>;
@@ -51,6 +55,7 @@ export const toDirectoryEmployee = (row: DirectoryRow): DirectoryEmployee => {
     reportsToId: row.reports_to_id || null,
     photo: (row['Profile Image'] || '').trim(),
     status: (row['Status'] || '').trim(),
+    terminationDate: (row['Termination Date'] || '').trim(),
   };
 };
 
@@ -114,8 +119,22 @@ export const loadEmployeeDirectory = async (): Promise<DirectoryEmployee[]> => {
   }
   if (error) throw error;
 
+  // who has left (numbers only, no dates), so pickers can offer current staff only. Without it (a database without
+  // the function yet) everyone is treated as current, as before.
+  let left = new Set<string>();
+  try {
+    const gone = await supabase.rpc('former_employee_numbers');
+    if (gone.error) console.warn('former_employee_numbers could not be read:', gone.error);
+    left = new Set(((gone.data || []) as unknown[]).map((n) => String(n ?? '').trim()));
+  } catch (err) {
+    console.warn('former_employee_numbers could not be read:', err);
+  }
+
   return ((data || []) as unknown as DirectoryRow[])
-    .map(toDirectoryEmployee)
+    .map((row) => {
+      const e = toDirectoryEmployee(row);
+      return left.has(e.employeeNumber) ? { ...e, hasLeft: true } : e;
+    })
     .filter((e) => e.employeeNumber);
 };
 

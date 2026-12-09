@@ -16,6 +16,10 @@ vi.mock('./supabase', () => ({
       const chain = { select: () => chain, order: () => chain, range };
       return chain;
     },
+    rpc: (fn: string) => {
+      calls.push(fn);
+      return Promise.resolve(results[fn]);
+    },
   },
 }));
 
@@ -25,6 +29,7 @@ const row = { 'Employee Number': '005', 'First Name': 'Mike', 'Last Name': 'Otie
 
 beforeEach(() => {
   calls.length = 0;
+  results.former_employee_numbers = { data: [], error: null };
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -33,14 +38,14 @@ describe('loadEmployeeDirectory', () => {
     results.employee_directory = { data: [row], error: null };
     const list = await loadEmployeeDirectory();
     expect(list.map((e) => e.fullName)).toEqual(['Mike Otieno']);
-    expect(calls).toEqual(['employee_directory']);
+    expect(calls).toEqual(['employee_directory', 'former_employee_numbers']);
   });
 
   it('reads past the 1000-row cap of a single request', async () => {
     const rows = Array.from({ length: 2500 }, (_, i) => ({ ...row, 'Employee Number': String(i + 1) }));
     results.employee_directory = { data: rows, error: null };
     expect(await loadEmployeeDirectory()).toHaveLength(2500);
-    expect(calls).toEqual(['employee_directory', 'employee_directory', 'employee_directory']);
+    expect(calls).toEqual(['employee_directory', 'employee_directory', 'employee_directory', 'former_employee_numbers']);
   });
 
   it('falls back to the employees table when the directory cannot be read', async () => {
@@ -48,7 +53,16 @@ describe('loadEmployeeDirectory', () => {
     results.employees = { data: [row], error: null };
     const list = await loadEmployeeDirectory();
     expect(list).toHaveLength(1);
-    expect(calls).toEqual(['employee_directory', 'employees']);
+    expect(calls).toEqual(['employee_directory', 'employees', 'former_employee_numbers']);
+  });
+
+  it('marks who has left, so pickers can leave them out; without the function everyone is current', async () => {
+    results.employee_directory = { data: [row, { ...row, 'Employee Number': '006' }], error: null };
+    results.former_employee_numbers = { data: ['006'], error: null };
+    expect((await loadEmployeeDirectory()).map((e) => Boolean(e.hasLeft))).toEqual([false, true]);
+
+    results.former_employee_numbers = { data: null, error: { message: 'function does not exist', code: '42883' } };
+    expect((await loadEmployeeDirectory()).map((e) => Boolean(e.hasLeft))).toEqual([false, false]);
   });
 
   it('reports the real error when both fail, and recovers on the next call', async () => {

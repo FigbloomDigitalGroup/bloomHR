@@ -574,7 +574,7 @@ export default function PaymentsToMake() {
                 </div>
               </fieldset>
               {creating.payeeType === 'employee' ? (
-                <EmployeePicker value={creating.employeeNumber} onChange={(emp) => setCreating({ ...creating, employeeNumber: emp?.employeeNumber ?? '' })} />
+                <EmployeePicker includeFormer value={creating.employeeNumber} onChange={(emp) => setCreating({ ...creating, employeeNumber: emp?.employeeNumber ?? '' })} />
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block">
