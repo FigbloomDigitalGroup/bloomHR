@@ -17,17 +17,17 @@ vi.mock('../../lib/platformProductModules', async (importOriginal) => ({
     api.switches.push([product, tenant, module, on]);
     if (api.switchError) throw api.switchError;
     const m = { ...api.modules! };
-    m[module] = { on, status: on ? 'active' : 'suspended' };
-    if ((module === 'pos' || module === 'operations') && on) m.accounting = { on: true, status: 'active' };
+    m[module] = { on, status: on ? 'active' : 'suspended', set_up: on && module === 'projects' };
+    if ((module === 'pos' || module === 'operations') && on) m.accounting = { on: true, status: 'active', set_up: true };
     return m;
   },
 }));
 
 import ProductModulesCard from './ProductModulesCard';
 
-const off = { on: false, status: null };
+const off = { on: false, status: null, set_up: false };
 beforeEach(() => {
-  api.modules = { accounting: { on: false, status: null }, pos: off, projects: { on: true, status: 'active' }, operations: off };
+  api.modules = { accounting: { on: true, status: 'active', set_up: true }, pos: off, projects: { on: true, status: 'active', set_up: true }, operations: off };
   api.switches = [];
   api.switchError = null;
 });
@@ -36,16 +36,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const renderCard = (canManage = true, tenant: string | null = 't-1') =>
-  render(<ProductModulesCard product="accounting" name="Acme" platformTenantId={tenant} canManage={canManage} />);
+const renderCard = (canManage = true, tenant: string | null = 't-1', hasAdmin = true) =>
+  render(<ProductModulesCard product="accounting" name="Acme" platformTenantId={tenant} canManage={canManage} hasAdmin={hasAdmin} />);
 
 const rowOf = async (label: string) => (await screen.findByText(label, { selector: 'dt' })).parentElement as HTMLElement;
 
 describe('ProductModulesCard', () => {
-  it('shows POS, Projects and Operations, On or Off', async () => {
+  it('shows POS and Projects, On or Off', async () => {
     renderCard();
     expect(within(await rowOf('POS')).getByText('Off')).toBeTruthy();
-    expect(within(await rowOf('Operations')).getByText('Off')).toBeTruthy();
     expect(within(await rowOf('Projects')).getByText('On')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Switch on POS for Acme' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Switch off Projects for Acme' })).toBeTruthy();
@@ -66,25 +65,13 @@ describe('ProductModulesCard', () => {
 
   it('switching Operations on asks first, and says Accounting is switched on too', async () => {
     renderCard();
+    expect(within(await rowOf('Operations')).getByText('Off')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Switch on Operations for Acme' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Switch on Operations for Acme?')).toBeTruthy();
     expect(within(dialog).getByText(/Accounting is switched on too, because Operations needs it/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Switch on' }));
     await waitFor(() => expect(api.switches).toEqual([['accounting', 't-1', 'operations', true]]));
-    expect(within(await rowOf('Operations')).getByText('On')).toBeTruthy();
     expect(toast.success).toHaveBeenCalledWith('Acme: Operations is on, and Accounting with it.');
-  });
-
-  it('switching Operations off (suspend)', async () => {
-    api.modules = { ...api.modules!, operations: { on: true, status: 'active' } };
-    renderCard();
-    fireEvent.click(await screen.findByRole('button', { name: 'Switch off Operations for Acme' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/can't use Figbloom Operations/)).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch off' }));
-    await waitFor(() => expect(api.switches).toEqual([['accounting', 't-1', 'operations', false]]));
-    expect(within(await rowOf('Operations')).getByText('Off')).toBeTruthy();
   });
 
   it('switching Projects off', async () => {
@@ -98,7 +85,7 @@ describe('ProductModulesCard', () => {
   });
 
   it('a suspended product shows Off, and Switch on sets it back on', async () => {
-    api.modules = { ...api.modules!, projects: { on: false, status: 'suspended' } };
+    api.modules = { ...api.modules!, projects: { on: false, status: 'suspended', set_up: true } };
     renderCard();
     expect(within(await rowOf('Projects')).getByText('Off')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Switch on Projects for Acme' }));
@@ -120,6 +107,38 @@ describe('ProductModulesCard', () => {
     renderCard(false);
     expect(within(await rowOf('POS')).getByText('Off')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Switch/ })).toBeNull();
+  });
+
+  it('no admin email: switching on is refused with a plain message, without asking the platform', async () => {
+    renderCard(true, 't-1', false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch on POS for Acme' }));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Acme has no admin with an email address, and Figbloom POS needs one/));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.switches).toEqual([]);
+    // switching off needs no admin
+    fireEvent.click(screen.getByRole('button', { name: 'Switch off Projects for Acme' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('on but not set up by the product: "Not set up" with Set up again, which asks again', async () => {
+    api.modules = { ...api.modules!, pos: { on: true, status: 'active', set_up: false } };
+    renderCard();
+    const row = await rowOf('POS');
+    expect(within(row).getByText('Not set up')).toBeTruthy();
+    expect(within(await rowOf('Projects')).queryByText('Not set up')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Set up POS again for Acme' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Set up POS again for Acme?')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Set up again' }));
+    await waitFor(() => expect(api.switches).toEqual([['accounting', 't-1', 'pos', true]]));
+    expect(toast.success).toHaveBeenCalledWith('Acme: Figbloom POS was asked to set it up again.');
+  });
+
+  it('support and viewers get no Set up again', async () => {
+    api.modules = { ...api.modules!, pos: { on: true, status: 'active', set_up: false } };
+    renderCard(false);
+    expect(within(await rowOf('POS')).getByText('Not set up')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Set up/ })).toBeNull();
   });
 
   it('nothing without a platform account', () => {

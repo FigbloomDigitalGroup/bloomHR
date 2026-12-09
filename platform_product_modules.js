@@ -7,12 +7,19 @@
 //   - Switching Accounting off while POS or Operations is on is refused (409 accounting_required_by_pos or
 //     accounting_required_by_operations). Any refusal from the
 //     platform is passed through as it is ({ error: { code, message } }), so the console shows its message.
-//   - Switching on is status "active"; switching off is status "suspended" (a suspended product shows as Off; Switch on sets it back to "active"). Recorded on the platform as
-//     console:<your email>. No admins are sent: the product sets itself up from the company profile and its people
-//     (platform.module.enabled and platform.member.changed).
+//   - Switching on is status "active"; switching off is status "suspended" (a suspended product shows as Off; Switch on
+//     sets it back to "active"). Recorded on the platform as console:<your email>.
+//   - Switching on sends the organisation's admin as the admin to invite (admins), found as for "Enable HR & Payroll"
+//     (platform_product_hr.js: the organisation's administrator from the product's own summary, read by the
+//     organisation's own ID). POS, Projects and Operations refuse to set up a new company without one ("No administrator to add"),
+//     so with no admin to send, the switch-on is refused here (409 no_admin) and the platform isn't called.
+//   - Switching on again while the product is on but hasn't set the company up (no link from it: set_up false) is
+//     allowed: the platform sends platform.module.enabled again while the product hasn't linked the account
+//     (app.ts moduleEnabled()), so a failed set-up can be redone ("Set up again" on the page).
 //
 //   GET /modules/:tenantId (view) -> { organization: { platform_tenant_id, modules: { accounting, pos, projects, operations } } },
-//     each { on, status } (status: the platform's module status, or null when it was never switched on).
+//     each { on, status, set_up } (status: the platform's module status, or null when it was never switched on;
+//     set_up: the product has linked the account, i.e. it has a company for it).
 //   PUT /modules/:tenantId/:module (approve_companies), body { on: boolean }, module pos, projects or operations -> the same answer.
 //
 // Only a tenant linked to the page's product (e.g. accounting) is accepted: anything else is a 404.
@@ -22,29 +29,35 @@ import { tenantParts } from "./platform_school_hr_routes.js";
 
 export const SWITCHABLE_MODULES = ["pos", "projects", "operations"];
 const SHOWN_MODULES = ["accounting", ...SWITCHABLE_MODULES];
+const PRODUCT_NAMES = { pos: "POS", projects: "Projects", operations: "Operations" };
 const ON_STATUSES = ["trial", "active", "past_due"];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** { accounting, pos, projects, operations }, each { on, status }, from the platform's modules for a tenant. */
-export function moduleStates(modules) {
+const linkOf = (links, name) => (links ?? []).find((l) => l?.module === name && l.local_tenant_id) ?? null;
+
+/** { accounting, pos, projects, operations }, each { on, status, set_up }, from the platform's modules and links for a tenant. */
+export function moduleStates(modules, links) {
   const out = {};
   for (const name of SHOWN_MODULES) {
     const m = (modules ?? []).find((x) => x?.module === name);
     const status = typeof m?.status === "string" ? m.status : null;
-    out[name] = { on: ON_STATUSES.includes(status), status };
+    out[name] = { on: ON_STATUSES.includes(status), status, set_up: !!linkOf(links, name) };
   }
   return out;
 }
 
 /**
  * Adds GET /modules/:id and PUT /modules/:id/:module to a product's console router.
- *   module       the page's product on the platform ("accounting"): the tenant must be linked to it
- *   product      its name in messages ("Figbloom Accounting")
- *   noun         one organisation, in messages ("an Accounting organisation")
- *   notFoundCode the 404's code
- *   viewDenied   the 403 message for a role that can't see the page
+ *   module        the page's product on the platform ("accounting"): the tenant must be linked to it
+ *   product       its name in messages ("Figbloom Accounting")
+ *   noun          one organisation, in messages ("an Accounting organisation")
+ *   notFoundCode  the 404's code
+ *   viewDenied    the 403 message for a role that can't see the page
+ *   organizations (timeoutMs) => the platform's organisations of the product, as for addProductHrRoutes
+ *   admins        (organizationId) => the admins to send (summaryAdmins()), as for addProductHrRoutes
  */
-export function addProductModuleRoutes(router, { module, product, noun, notFoundCode, viewDenied, tag, send, platformTimeoutMs }) {
+export function addProductModuleRoutes(router, { module, product, noun, notFoundCode, viewDenied, tag, send, platformTimeoutMs, organizations, admins }) {
+  const notProduct = () => new PlatformError(404, notFoundCode, `That platform account isn't a ${product} organisation.`);
   const tenantParam = (req) => {
     const id = String(req.params.id || "");
     if (!UUID_RE.test(id)) throw new PlatformError(400, "invalid_tenant_id", `That is not ${noun}'s platform ID.`);
@@ -52,12 +65,27 @@ export function addProductModuleRoutes(router, { module, product, noun, notFound
   };
   const readTenant = async (id) => {
     const parts = tenantParts(await callPlatform("GET", `/tenants/${encodeURIComponent(id)}`, null, platformTimeoutMs));
-    if (!parts.links.some((l) => l?.module === module && l.local_tenant_id)) {
-      throw new PlatformError(404, notFoundCode, `That platform account isn't a ${product} organisation.`);
-    }
+    if (!linkOf(parts.links, module)) throw notProduct();
     return parts;
   };
-  const answer = (id, parts) => ({ organization: { platform_tenant_id: id, modules: moduleStates(parts.modules) } });
+  const answer = (id, parts) => ({ organization: { platform_tenant_id: id, modules: moduleStates(parts.modules, parts.links) } });
+
+  /** The admins to send for this tenant's organisation (as for Enable HR & Payroll); refused when there are none. */
+  const adminsFor = async (id, parts, name) => {
+    const { organizations: list } = await organizations(platformTimeoutMs);
+    const org = list.find((o) => o.platform_tenant_id === id);
+    if (!org) throw notProduct();
+    const sent = await admins(org.local_organization_id ?? String(linkOf(parts.links, module).local_tenant_id));
+    if (!sent.length) {
+      throw new PlatformError(
+        409,
+        "no_admin",
+        `${org.name || "This organisation"} has no admin with an email address in ${product}, and Figbloom ${PRODUCT_NAMES[name]} ` +
+          "needs one to set it up. Add an admin to the organisation first, then switch it on."
+      );
+    }
+    return sent;
+  };
 
   router.get("/modules/:id", async (req, res) => {
     try {
@@ -81,14 +109,15 @@ export function addProductModuleRoutes(router, { module, product, noun, notFound
       if (typeof on !== "boolean") throw new PlatformError(400, "invalid_on", "Say whether to switch it on or off (on: true or false).");
       if (!caller.email) throw new PlatformError(400, "no_actor_email", "Your login has no email to record this under.");
 
-      await readTenant(id);
+      const parts = await readTenant(id);
+      const sent = on ? await adminsFor(id, parts, name) : null;
       await callPlatform(
         "PUT",
         `/tenants/${encodeURIComponent(id)}/modules/${name}`,
-        { status: on ? "active" : "suspended", actor_email: caller.email },
+        on ? { status: "active", admins: sent, actor_email: caller.email } : { status: "suspended", actor_email: caller.email },
         platformTimeoutMs
       );
-      console.log(tag, name, on ? "switched on" : "switched off", "for", id);
+      console.log(tag, name, on ? "switched on" : "switched off", "for", id, ...(on ? ["admins sent", sent.length] : []));
       res.json(answer(id, await readTenant(id)));
     } catch (err) {
       send(res, err);

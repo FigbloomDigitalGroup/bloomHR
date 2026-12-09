@@ -553,6 +553,7 @@ export function createAccountingRouter({
   addProductModuleRoutes(router, {
     module: MODULE, product: "Figbloom Accounting", noun: "an Accounting organisation", notFoundCode: "not_an_accounting_organization",
     viewDenied: "Your console role can't see Accounting organisations.", tag: TAG, send, platformTimeoutMs,
+    organizations: platformAccountingOrganizations, admins: (id) => accountingAdmins(id, timeoutMs),
   });
 
   return router;

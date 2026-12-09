@@ -13,10 +13,8 @@ vi.mock('./adminApi', async (importOriginal) => ({
 import { getProductModules, setProductModule, switchExplain } from './platformProductModules';
 
 const modules = {
-  accounting: { on: true, status: 'active' },
-  pos: { on: true, status: 'active' },
-  projects: { on: false, status: null },
-  operations: { on: false, status: null },
+  accounting: { on: true, status: 'active', set_up: true }, pos: { on: true, status: 'active', set_up: false }, projects: { on: false, status: null, set_up: false },
+  operations: { on: false, status: null, set_up: false },
 };
 
 afterEach(() => {
@@ -46,7 +44,7 @@ describe('POS and Projects per organisation', () => {
     expect(switchExplain('pos', false)).toMatch(/can't use Figbloom POS/);
   });
 
-  it('the confirm dialog says Accounting comes with Operations, and switches Operations through the same route', async () => {
+  it('the confirm dialog says Accounting comes with Operations, and switches it through the same route', async () => {
     expect(switchExplain('operations', true)).toMatch(/Accounting is switched on too, because Operations needs it/);
     expect(switchExplain('operations', false)).toMatch(/can't use Figbloom Operations/);
     http.answer = { organization: { platform_tenant_id: 't', modules } };
