@@ -757,16 +757,20 @@ describe('HR & Payroll per Accounting organisation (as for Fleet companies)', ()
 describe('POS and Projects per Accounting organisation (platform_product_modules.js)', () => {
   const T = '8ee5cddc-5016-4e43-8a40-cc92a1d9fb0c';
   const T_OTHER = '88888888-8888-4888-8888-888888888888';
+  const ADMIN = { email: 'admin@org_figbloom.co.ke', name: 'Admin of Figbloom', role: 'accounting_admin' };
   let modules: Row[] = [];
+  let links: Row[] = [];
   const sw = (as: string, module: string, body: unknown, id = T) => call(as, `/modules/${id}/${module}`, { method: 'PUT', body });
   const puts = () => fake.apiCalls.filter((c) => c.method === 'PUT');
+  const off = (status: string | null = null) => ({ on: false, status, set_up: false });
 
   beforeEach(() => {
     modules = [{ module: 'accounting', status: 'active' }, { module: 'projects', status: 'suspended' }];
+    links = [{ module: 'accounting', local_tenant_id: 'org_figbloom' }];
+    // the platform's Accounting organisation for this tenant (as for Enable HR & Payroll)
+    fake.orgs[0] = org(FIGBLOOM, 'active', 'org_figbloom', { tenants: [{ id: T, name: 'x', links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] }] });
     fake.platformOverride = (method, path) => {
-      if (method === 'GET' && path === `/tenants/${T}`) {
-        return { status: 200, json: { tenant: { id: T }, modules, links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] } };
-      }
+      if (method === 'GET' && path === `/tenants/${T}`) return { status: 200, json: { tenant: { id: T }, modules, links } };
       if (method === 'GET' && path === `/tenants/${T_OTHER}`) {
         return { status: 200, json: { tenant: { id: T_OTHER }, modules: [], links: [{ module: 'crm', local_tenant_id: 'x' }] } };
       }
@@ -779,13 +783,19 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     };
   });
 
-  it('GET /modules/:tenantId: Accounting, POS and Projects, for any console role', async () => {
+  it('GET /modules/:tenantId: Accounting, POS and Projects, and whether each product set the company up', async () => {
+    links.push({ module: 'pos', local_tenant_id: 'pos-org-1' });
+    modules.push({ module: 'pos', status: 'active' });
     const res = await call('view', `/modules/${T}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       organization: {
         platform_tenant_id: T,
-        modules: { accounting: { on: true, status: 'active' }, pos: { on: false, status: null }, projects: { on: false, status: 'suspended' } },
+        modules: {
+          accounting: { on: true, status: 'active', set_up: true },
+          pos: { on: true, status: 'active', set_up: true },
+          projects: off('suspended'),
+        },
       },
     });
     expect((await call('view', `/modules/${T_OTHER}`)).status).toBe(404);
@@ -793,18 +803,44 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     expect((await call(null, `/modules/${T}`)).status).toBe(401);
   });
 
-  it('switches POS on (active) or Projects off (suspended), recorded under the caller', async () => {
+  it("switching on sends the organisation's admin (as for HR), switching off suspends, recorded under the caller", async () => {
     const res = await sw('adm', 'pos', { on: true });
     expect(res.status).toBe(200);
-    expect((await res.json()).organization.modules.pos).toEqual({ on: true, status: 'active' });
+    // on, but POS hasn't set it up yet (no link from POS)
+    expect((await res.json()).organization.modules.pos).toEqual({ on: true, status: 'active', set_up: false });
     await sw('own', 'projects', { on: false });
     expect(puts().map((c) => [c.path, c.body])).toEqual([
-      [`/tenants/${T}/modules/pos`, { status: 'active', actor_email: 'adm@figbloom.org' }],
+      [`/tenants/${T}/modules/pos`, { status: 'active', admins: [ADMIN], actor_email: 'adm@figbloom.org' }],
       [`/tenants/${T}/modules/projects`, { status: 'suspended', actor_email: 'own@figbloom.org' }],
     ]);
-    // suspended is Off; switching on sets it back to active
+    // the admin was read from Accounting's summary, by the organisation's own ID
+    expect(fake.accountingCalls.map((c) => c.path)).toEqual(['/accounting/api/platform/organizations/org_figbloom']);
+    // suspended is Off; switching on sets it back to active, with the admin
     await sw('own', 'projects', { on: true });
-    expect(puts()[2].body).toEqual({ status: 'active', actor_email: 'own@figbloom.org' });
+    expect(puts()[2].body).toEqual({ status: 'active', admins: [ADMIN], actor_email: 'own@figbloom.org' });
+  });
+
+  it('switching on again while on but not set up (Set up again) sends it again, with the admin', async () => {
+    modules.push({ module: 'pos', status: 'active' });
+    const res = await sw('adm', 'pos', { on: true });
+    expect(res.status).toBe(200);
+    expect(puts().map((c) => c.body)).toEqual([{ status: 'active', admins: [ADMIN], actor_email: 'adm@figbloom.org' }]);
+  });
+
+  it("no admin with an email in Accounting (or Accounting down): refused with a plain message, the platform isn't called", async () => {
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_figbloom' ? { ...o, admin: null } : o));
+    const res = await sw('adm', 'pos', { on: true });
+    expect(res.status).toBe(409);
+    const { error } = await res.json();
+    expect(error.code).toBe('no_admin');
+    expect(error.message).toMatch(/has no admin with an email address .* Figbloom POS needs one to set it up/);
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_figbloom' ? { ...o, admin: { name: 'X', email: 'not-an-email' } } : o));
+    expect((await sw('adm', 'projects', { on: true })).status).toBe(409);
+    fake.accountingOverride = () => ({ status: 500, json: {} });
+    expect((await sw('adm', 'projects', { on: true })).status).toBe(409);
+    expect(puts()).toEqual([]);
+    // switching off needs no admin
+    expect((await sw('adm', 'projects', { on: false })).status).toBe(200);
   });
 
   it('only approve_companies, only pos or projects, a boolean, an Accounting tenant, and an email', async () => {
@@ -814,6 +850,9 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     expect((await (await sw('own', 'pos', { on: 'yes' })).json()).error.code).toBe('invalid_on');
     expect((await sw('own', 'pos', { on: true }, T_OTHER)).status).toBe(404);
     expect((await (await sw('no-email', 'pos', { on: true })).json()).error.code).toBe('no_actor_email');
+    // linked to Accounting, but not one of the platform's Accounting organisations
+    fake.orgs[0] = org(FIGBLOOM, 'active', 'org_figbloom');
+    expect((await sw('own', 'pos', { on: true })).status).toBe(404);
     expect(puts()).toEqual([]);
   });
 

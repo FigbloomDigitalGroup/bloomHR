@@ -19,6 +19,8 @@ export interface ModuleState {
   on: boolean;
   /** the platform's status (trial, active, past_due, suspended, cancelled), or null when never switched on */
   status: string | null;
+  /** the product has set the organisation up (linked its platform account); false while on means not set up yet */
+  set_up: boolean;
 }
 
 export type ProductModules = Record<SwitchableModule | 'accounting', ModuleState>;
@@ -41,10 +43,20 @@ export async function setProductModule(product: string, platformTenantId: string
   return modulesOf(await apiRequest('PUT', `/platform/${product}/modules/${encodeURIComponent(platformTenantId)}/${module}`, { on }));
 }
 
-/** What the confirm dialog says. */
-export function switchExplain(module: SwitchableModule, on: boolean): string {
+/** What the confirm dialog says (again: "Set up again", for a product that is on but hasn't set the company up). */
+export function switchExplain(module: SwitchableModule, on: boolean, again = false): string {
   const name = MODULE_NAMES[module];
   if (!on) return `The organisation's people can't use Figbloom ${name} until it is switched on again. Recorded on the Figbloom platform with your email.`;
+  if (again) {
+    return `Figbloom ${name} is on but hasn't set this organisation up yet. It is asked again to set it up from the company ` +
+      "profile and to invite the organisation's admin. Recorded on the Figbloom platform with your email.";
+  }
   const withAccounting = module === 'pos' ? ' Accounting is switched on too, because POS needs it.' : '';
-  return `Figbloom ${name} sets itself up for this organisation from its company profile.${withAccounting} Recorded on the Figbloom platform with your email.`;
+  return `Figbloom ${name} sets itself up for this organisation from its company profile and invites the organisation's admin.` +
+    `${withAccounting} Recorded on the Figbloom platform with your email.`;
 }
+
+/** Why a product can't be switched on for an organisation without an admin email. */
+export const noAdminMessage = (organisation: string, module: SwitchableModule) =>
+  `${organisation} has no admin with an email address, and Figbloom ${MODULE_NAMES[module]} needs one to set it up. ` +
+  'Add an admin to the organisation first, then switch it on.';
