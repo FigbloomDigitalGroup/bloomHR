@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ProductModules } from '../../lib/platformProductModules';
+
+const api = vi.hoisted(() => ({
+  modules: null as ProductModules | null,
+  switches: [] as unknown[][],
+  switchError: null as Error | null,
+}));
+vi.mock('../../lib/supabase', () => ({ supabase: {} }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
+vi.mock('react-hot-toast', () => ({ default: toast }));
+vi.mock('../../lib/platformProductModules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/platformProductModules')>()),
+  getProductModules: async () => api.modules!,
+  setProductModule: async (product: string, tenant: string, module: 'pos' | 'projects', on: boolean) => {
+    api.switches.push([product, tenant, module, on]);
+    if (api.switchError) throw api.switchError;
+    const m = { ...api.modules! };
+    m[module] = { on, status: on ? 'active' : 'cancelled' };
+    if (module === 'pos' && on) m.accounting = { on: true, status: 'active' };
+    return m;
+  },
+}));
+
+import ProductModulesCard from './ProductModulesCard';
+
+const off = { on: false, status: null };
+beforeEach(() => {
+  api.modules = { accounting: { on: true, status: 'active' }, pos: off, projects: { on: true, status: 'active' } };
+  api.switches = [];
+  api.switchError = null;
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+const renderCard = (canManage = true, tenant: string | null = 't-1') =>
+  render(<ProductModulesCard product="accounting" name="Acme" platformTenantId={tenant} canManage={canManage} />);
+
+const rowOf = async (label: string) => (await screen.findByText(label, { selector: 'dt' })).parentElement as HTMLElement;
+
+describe('ProductModulesCard', () => {
+  it('shows POS and Projects, On or Off', async () => {
+    renderCard();
+    expect(within(await rowOf('POS')).getByText('Off')).toBeTruthy();
+    expect(within(await rowOf('Projects')).getByText('On')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Switch on POS for Acme' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Switch off Projects for Acme' })).toBeTruthy();
+  });
+
+  it('switching POS on asks first, and says Accounting is switched on too', async () => {
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch on POS for Acme' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Switch on POS for Acme?')).toBeTruthy();
+    expect(within(dialog).getByText(/Accounting is switched on too/)).toBeTruthy();
+    expect(api.switches).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch on' }));
+    await waitFor(() => expect(api.switches).toEqual([['accounting', 't-1', 'pos', true]]));
+    expect(within(await rowOf('POS')).getByText('On')).toBeTruthy();
+    expect(toast.success).toHaveBeenCalledWith('Acme: POS is on, and Accounting with it.');
+  });
+
+  it('switching Projects off', async () => {
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch off Projects for Acme' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText(/Accounting/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch off' }));
+    await waitFor(() => expect(api.switches).toEqual([['accounting', 't-1', 'projects', false]]));
+    expect(within(await rowOf('Projects')).getByText('Off')).toBeTruthy();
+  });
+
+  it("shows the platform's refusal and changes nothing", async () => {
+    api.switchError = new Error('POS is on for this account and needs Accounting at least as on as POS (status and trial end): change POS first');
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch on POS for Acme' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch on' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('change POS first')));
+    expect(within(await rowOf('POS')).getByText('Off')).toBeTruthy();
+  });
+
+  it('support and viewers see the state but no buttons', async () => {
+    renderCard(false);
+    expect(within(await rowOf('POS')).getByText('Off')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Switch/ })).toBeNull();
+  });
+
+  it('nothing without a platform account', () => {
+    const { container } = renderCard(true, null);
+    expect(container.textContent).toBe('');
+  });
+});

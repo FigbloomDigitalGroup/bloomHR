@@ -45,6 +45,7 @@ import { PLATFORM_TIMEOUT_MS, PlatformError } from "./platform_client.js";
 import { MAX_REASON, callPlatform, callerWith } from "./platform_school_groups_routes.js";
 import { fillHrStates } from "./platform_fleet_routes.js";
 import { addProductHrRoutes, summaryAdmins, tenantHrFields } from "./platform_product_hr.js";
+import { addProductModuleRoutes } from "./platform_product_modules.js";
 
 export { MAX_REASON } from "./platform_school_groups_routes.js";
 export const ACCOUNTING_TIMEOUT_MS = 8 * 1000;
@@ -544,6 +545,14 @@ export function createAccountingRouter({
     module: MODULE, product: "Figbloom Accounting", noun: "an Accounting organisation", notFoundCode: "not_an_accounting_organization",
     viewDenied: "Your console role can't see Accounting organisations.", tag: TAG, send, platformTimeoutMs,
     organizations: platformAccountingOrganizations, admins: (id) => accountingAdmins(id, timeoutMs),
+  });
+
+  // GET /api/platform/accounting/modules/:tenantId and PUT /api/platform/accounting/modules/:tenantId/{pos|projects}:
+  // Figbloom POS and Figbloom Projects for the organisation (switching POS on switches Accounting on too). See
+  // platform_product_modules.js.
+  addProductModuleRoutes(router, {
+    module: MODULE, product: "Figbloom Accounting", noun: "an Accounting organisation", notFoundCode: "not_an_accounting_organization",
+    viewDenied: "Your console role can't see Accounting organisations.", tag: TAG, send, platformTimeoutMs,
   });
 
   return router;

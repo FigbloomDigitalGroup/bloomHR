@@ -14,6 +14,7 @@ import {
   type AccountingAction, type AccountingOrganisation, type AccountingOrganisationsList, type AccountingProblem,
 } from '../../lib/platformAccounting';
 import SupportCompanyCard from '../Support/SupportCompanyCard';
+import ProductModulesCard from './ProductModulesCard';
 
 // Figbloom Accounting's organisations (ERP/ACCOUNTING_CONTRACT.md phase 3, the CRM_PLATFORM_CONTRACT pattern): Accounting's
 // own summaries (admin, members, invitations, expenses and invoices this month, open approvals, connected integrations,
@@ -25,6 +26,8 @@ import SupportCompanyCard from '../Support/SupportCompanyCard';
 // organisation can't be suspended until Accounting has registered it with the platform.
 // HR & Payroll per organisation: Off / Enabling / On, with Enable for Owner/Admin on an active organisation, as on the
 // Fleet companies page (useOrganisationHr, shared with the CRM organisations page).
+// Products (in an organisation's details): POS and Projects, with Switch on / Switch off for Owner/Admin
+// (ProductModulesCard). Switching POS on switches Accounting on too.
 
 const ACCOUNTING_HR_EXPLAIN =
   'Figbloom HR sets up an HR company for this organisation (or finds the one it already has for it), links it and ' +
@@ -380,6 +383,9 @@ export default function AccountingOrganisationsPage() {
               </Detail>
             </dl>
             <SupportCompanyCard tenantId={viewing.platform_tenant_id} />
+            {platformOk && (
+              <ProductModulesCard product="accounting" name={viewing.name} platformTenantId={viewing.platform_tenant_id} canManage={canManage} />
+            )}
             {canManage && platformOk && !registered(viewing) && (
               <div className="space-y-2">
                 <p className="flex items-start gap-2 text-xs text-muted-foreground" role="note">
