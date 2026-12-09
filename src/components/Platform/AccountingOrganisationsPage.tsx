@@ -384,7 +384,8 @@ export default function AccountingOrganisationsPage() {
             </dl>
             <SupportCompanyCard tenantId={viewing.platform_tenant_id} />
             {platformOk && (
-              <ProductModulesCard product="accounting" name={viewing.name} platformTenantId={viewing.platform_tenant_id} canManage={canManage} />
+              <ProductModulesCard product="accounting" name={viewing.name} platformTenantId={viewing.platform_tenant_id} canManage={canManage}
+                hasAdmin={!!viewing.admin_email} />
             )}
             {canManage && platformOk && !registered(viewing) && (
               <div className="space-y-2">

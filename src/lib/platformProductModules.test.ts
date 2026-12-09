@@ -12,7 +12,9 @@ vi.mock('./adminApi', async (importOriginal) => ({
 
 import { getProductModules, setProductModule, switchExplain } from './platformProductModules';
 
-const modules = { accounting: { on: true, status: 'active' }, pos: { on: true, status: 'active' }, projects: { on: false, status: null } };
+const modules = {
+  accounting: { on: true, status: 'active', set_up: true }, pos: { on: true, status: 'active', set_up: false }, projects: { on: false, status: null, set_up: false },
+};
 
 afterEach(() => {
   http.calls = [];
