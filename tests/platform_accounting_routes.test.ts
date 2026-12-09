@@ -762,7 +762,7 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
   const puts = () => fake.apiCalls.filter((c) => c.method === 'PUT');
 
   beforeEach(() => {
-    modules = [{ module: 'accounting', status: 'active' }, { module: 'projects', status: 'cancelled' }];
+    modules = [{ module: 'accounting', status: 'active' }, { module: 'projects', status: 'suspended' }];
     fake.platformOverride = (method, path) => {
       if (method === 'GET' && path === `/tenants/${T}`) {
         return { status: 200, json: { tenant: { id: T }, modules, links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] } };
@@ -785,7 +785,7 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     expect(await res.json()).toEqual({
       organization: {
         platform_tenant_id: T,
-        modules: { accounting: { on: true, status: 'active' }, pos: { on: false, status: null }, projects: { on: false, status: 'cancelled' } },
+        modules: { accounting: { on: true, status: 'active' }, pos: { on: false, status: null }, projects: { on: false, status: 'suspended' } },
       },
     });
     expect((await call('view', `/modules/${T_OTHER}`)).status).toBe(404);
@@ -793,15 +793,18 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     expect((await call(null, `/modules/${T}`)).status).toBe(401);
   });
 
-  it('switches POS on (active) or Projects off (cancelled), recorded under the caller', async () => {
+  it('switches POS on (active) or Projects off (suspended), recorded under the caller', async () => {
     const res = await sw('adm', 'pos', { on: true });
     expect(res.status).toBe(200);
     expect((await res.json()).organization.modules.pos).toEqual({ on: true, status: 'active' });
     await sw('own', 'projects', { on: false });
     expect(puts().map((c) => [c.path, c.body])).toEqual([
       [`/tenants/${T}/modules/pos`, { status: 'active', actor_email: 'adm@figbloom.org' }],
-      [`/tenants/${T}/modules/projects`, { status: 'cancelled', actor_email: 'own@figbloom.org' }],
+      [`/tenants/${T}/modules/projects`, { status: 'suspended', actor_email: 'own@figbloom.org' }],
     ]);
+    // suspended is Off; switching on sets it back to active
+    await sw('own', 'projects', { on: true });
+    expect(puts()[2].body).toEqual({ status: 'active', actor_email: 'own@figbloom.org' });
   });
 
   it('only approve_companies, only pos or projects, a boolean, an Accounting tenant, and an email', async () => {
