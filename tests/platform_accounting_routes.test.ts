@@ -907,6 +907,7 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
     tenant: { id: tenantId, slug: 'x', legal_name: `${name} Ltd`, display_name: name, status: 'active' }, module_status: null,
   });
   let open: Row[] = [];
+  let decided: Row[] = [];
   const rq = (as: string | null, path = '', init: { method?: string; body?: unknown } = {}) => call(as, path, init, requestsBase);
   const decide = (as: string, id: string, what: string, body: unknown = {}) => rq(as, `/${id}/${what}`, { method: 'POST', body });
   const writes = () => fake.apiCalls.filter((c) => c.method !== 'GET');
@@ -918,9 +919,15 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
       platformRequest(R_CRM, 'crm', T_HR, 'Acme'),
       platformRequest(R_OTHER, 'projects', T_HR, 'Acme'),
     ];
+    decided = [];
     fake.orgs[0] = org(FIGBLOOM, 'active', 'org_figbloom', { tenants: [{ id: T, name: 'x', links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] }] });
     fake.platformOverride = (method, path) => {
       if (method === 'GET' && path.startsWith('/product-requests?')) return { status: 200, json: { requests: open, counts: { requested: open.length } } };
+      const one = path.match(/^\/product-requests\/([^/?]+)$/);
+      if (method === 'GET' && one) {
+        const found = [...open, ...decided].find((r) => r.id === one[1]);
+        return found ? { status: 200, json: { request: found } } : { status: 404, json: { error: { code: 'request_not_found', message: 'No such product request' } } };
+      }
       if (method === 'GET' && path === `/tenants/${T}`) {
         return { status: 200, json: { tenant: { id: T }, modules: [{ module: 'accounting', status: 'active' }], links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] } };
       }
@@ -984,7 +991,16 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
       for (const what of ['approve', 'decline', 'mark-done']) expect((await decide(as, R_OPS, what)).status).toBe(403);
     }
     for (const what of ['approve', 'decline', 'mark-done']) expect((await (await decide('own', R_HR, what)).json()).error.code).toBe('decided_elsewhere');
-    expect((await (await decide('own', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'decline')).json()).error.code).toBe('request_not_open');
+    expect((await (await decide('own', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'decline')).json()).error.code).toBe('request_not_found');
+    // read one by one, so a request past the list's first 200 is still found; a decided one is refused
+    const R_DONE = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    decided = [{ ...platformRequest(R_DONE, 'pos', T, 'Figbloom Digital Group'), status: 'declined' }];
+    const done = await (await decide('own', R_DONE, 'decline')).json();
+    expect(done.error.code).toBe('request_not_open');
+    expect(done.error.message).toMatch(/it was declined/);
+    // the role is checked before the input: a support login with a bad reason is a 403, not a 400
+    expect((await decide('sup', R_CRM, 'decline', { reason: 42 })).status).toBe(403);
+    expect((await decide('view', R_CRM, 'mark-done', { reason: 'x'.repeat(501) })).status).toBe(403);
     expect((await decide('own', 'nope', 'decline')).status).toBe(400);
     expect((await (await decide('no-email', R_CRM, 'decline')).json()).error.code).toBe('no_actor_email');
     expect((await (await decide('own', R_CRM, 'decline', { reason: 'x'.repeat(501) })).json()).error.code).toBe('invalid_reason');

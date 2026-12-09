@@ -1,7 +1,7 @@
 // platform_product_requests_routes.js: the console's Requests page (/platform/requests), mounted at
 // /api/platform/product-requests. Customers ask for a product in the ERP portal's "Add features" (erp.figbloom.org);
 // the platform keeps the requests (figbloomHR-platform services/platform/src/app.ts: POST /me/tenants/{id}/product-requests,
-// GET /product-requests, POST /product-requests/{id}/decline and /approve). Before this page staff only saw HR's.
+// GET /product-requests, GET /product-requests/{id}, POST /product-requests/{id}/decline and /approve). Before this page staff only saw HR's.
 //
 //   GET  /                 (view)               -> { requests, can_decide }: every open request, any product and company
 //   POST /:id/approve      (approve_companies)  POS, Projects or Operations only: switches the product on for the
@@ -62,11 +62,20 @@ async function openRequests(timeoutMs) {
   return { requests: result.requests.map(toRequest).filter((r) => r.id), truncated: Number(result.counts?.requested ?? 0) > PAGE };
 }
 
-/** An open request by ID, or 404 (it may have been decided a moment ago). */
+/** An open request by ID (GET /product-requests/{id}): 404 when there is none, 409 when it was decided already. */
 async function openRequest(id, timeoutMs) {
-  const { requests } = await openRequests(timeoutMs);
-  const found = requests.find((r) => r.id === id);
-  if (!found) throw new PlatformError(404, "request_not_open", "That request isn't waiting any more: someone may have decided it. Refresh the page.");
+  let result;
+  try {
+    result = await callPlatform("GET", `/product-requests/${encodeURIComponent(id)}`, null, timeoutMs);
+  } catch (err) {
+    if (err instanceof PlatformError && err.status === 404) throw new PlatformError(404, "request_not_found", "That request couldn't be found.");
+    throw err;
+  }
+  const found = result?.request && typeof result.request === "object" ? toRequest(result.request) : null;
+  if (!found?.id) throw new PlatformError(502, "platform_unavailable", "The Figbloom platform sent something the console does not understand.");
+  if (found.status !== "requested") {
+    throw new PlatformError(409, "request_not_open", `That request isn't waiting any more: it was ${found.status}. Refresh the page.`);
+  }
   return found;
 }
 
@@ -90,14 +99,16 @@ export function createProductRequestsRouter({ platformTimeoutMs = PLATFORM_TIMEO
   });
 
   /** The caller allowed to decide, the request (open, not another product's to decide) and the caller's email. */
-  const deciding = async (req, refusal) => {
+  const deciding = async (req, refusal, { withReason = false } = {}) => {
     const caller = await callerWith(req, "approve_companies", refusal);
+    // the permission first, then the input
+    const reason = withReason ? reasonOf(req.body) : "";
     const id = String(req.params.id || "");
     if (!UUID_RE.test(id)) throw new PlatformError(400, "invalid_request_id", "That is not a product request's ID.");
     if (!caller.email) throw new PlatformError(400, "no_actor_email", "Your login has no email to record this under.");
     const request = await openRequest(id, platformTimeoutMs);
     if (request.decided_elsewhere) throw elsewhere(request);
-    return { caller, request };
+    return { caller, request, reason };
   };
 
   // GET /api/platform/product-requests -> { requests, truncated, can_decide }. Permission: view.
@@ -149,8 +160,7 @@ export function createProductRequestsRouter({ platformTimeoutMs = PLATFORM_TIMEO
   // POST /api/platform/product-requests/:id/decline { reason? } -> { request }
   router.post("/:id/decline", async (req, res) => {
     try {
-      const reason = reasonOf(req.body);
-      const { caller, request } = await deciding(req, "Only an owner or admin can decline product requests.");
+      const { caller, request, reason } = await deciding(req, "Only an owner or admin can decline product requests.", { withReason: true });
       await callPlatform("POST", `/product-requests/${request.id}/decline`, { ...(reason ? { reason } : {}), actor_email: caller.email }, platformTimeoutMs);
       res.json({ request: { ...request, status: "declined" } });
     } catch (err) {
@@ -161,8 +171,7 @@ export function createProductRequestsRouter({ platformTimeoutMs = PLATFORM_TIMEO
   // POST /api/platform/product-requests/:id/mark-done { reason? } -> { request }: approved, nothing switched on
   router.post("/:id/mark-done", async (req, res) => {
     try {
-      const reason = reasonOf(req.body);
-      const { caller, request } = await deciding(req, "Only an owner or admin can decide product requests.");
+      const { caller, request, reason } = await deciding(req, "Only an owner or admin can decide product requests.", { withReason: true });
       await callPlatform("POST", `/product-requests/${request.id}/approve`, { ...(reason ? { reason } : {}), actor_email: caller.email }, platformTimeoutMs);
       res.json({ request: { ...request, status: "approved" } });
     } catch (err) {
