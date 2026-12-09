@@ -753,3 +753,74 @@ describe('HR & Payroll per Accounting organisation (as for Fleet companies)', ()
     expect((await off.json()).error.code).toBe('platform_not_connected');
   });
 });
+
+describe('POS and Projects per Accounting organisation (platform_product_modules.js)', () => {
+  const T = '8ee5cddc-5016-4e43-8a40-cc92a1d9fb0c';
+  const T_OTHER = '88888888-8888-4888-8888-888888888888';
+  let modules: Row[] = [];
+  const sw = (as: string, module: string, body: unknown, id = T) => call(as, `/modules/${id}/${module}`, { method: 'PUT', body });
+  const puts = () => fake.apiCalls.filter((c) => c.method === 'PUT');
+
+  beforeEach(() => {
+    modules = [{ module: 'accounting', status: 'active' }, { module: 'projects', status: 'cancelled' }];
+    fake.platformOverride = (method, path) => {
+      if (method === 'GET' && path === `/tenants/${T}`) {
+        return { status: 200, json: { tenant: { id: T }, modules, links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] } };
+      }
+      if (method === 'GET' && path === `/tenants/${T_OTHER}`) {
+        return { status: 200, json: { tenant: { id: T_OTHER }, modules: [], links: [{ module: 'crm', local_tenant_id: 'x' }] } };
+      }
+      const m = path.match(/^\/tenants\/[^/]+\/modules\/([a-z]+)$/);
+      if (method === 'PUT' && m) {
+        modules = [...modules.filter((x) => x.module !== m[1]), { module: m[1], status: 'active' }];
+        return { status: 200, json: { module: {}, event: null } };
+      }
+      return null;
+    };
+  });
+
+  it('GET /modules/:tenantId: Accounting, POS and Projects, for any console role', async () => {
+    const res = await call('view', `/modules/${T}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      organization: {
+        platform_tenant_id: T,
+        modules: { accounting: { on: true, status: 'active' }, pos: { on: false, status: null }, projects: { on: false, status: 'cancelled' } },
+      },
+    });
+    expect((await call('view', `/modules/${T_OTHER}`)).status).toBe(404);
+    expect((await call('view', '/modules/nope')).status).toBe(400);
+    expect((await call(null, `/modules/${T}`)).status).toBe(401);
+  });
+
+  it('switches POS on (active) or Projects off (cancelled), recorded under the caller', async () => {
+    const res = await sw('adm', 'pos', { on: true });
+    expect(res.status).toBe(200);
+    expect((await res.json()).organization.modules.pos).toEqual({ on: true, status: 'active' });
+    await sw('own', 'projects', { on: false });
+    expect(puts().map((c) => [c.path, c.body])).toEqual([
+      [`/tenants/${T}/modules/pos`, { status: 'active', actor_email: 'adm@figbloom.org' }],
+      [`/tenants/${T}/modules/projects`, { status: 'cancelled', actor_email: 'own@figbloom.org' }],
+    ]);
+  });
+
+  it('only approve_companies, only pos or projects, a boolean, an Accounting tenant, and an email', async () => {
+    for (const as of ['sup', 'view']) expect((await sw(as, 'pos', { on: true })).status).toBe(403);
+    expect((await (await sw('own', 'accounting', { on: false })).json()).error.code).toBe('invalid_module');
+    expect((await (await sw('own', 'hr', { on: true })).json()).error.code).toBe('invalid_module');
+    expect((await (await sw('own', 'pos', { on: 'yes' })).json()).error.code).toBe('invalid_on');
+    expect((await sw('own', 'pos', { on: true }, T_OTHER)).status).toBe(404);
+    expect((await (await sw('no-email', 'pos', { on: true })).json()).error.code).toBe('no_actor_email');
+    expect(puts()).toEqual([]);
+  });
+
+  it("passes the platform's refusal and its message through", async () => {
+    const before = fake.platformOverride!;
+    const message = 'POS is on for this account and needs Accounting at least as on as POS (status and trial end): change POS first';
+    fake.platformOverride = (method, path) =>
+      method === 'PUT' ? { status: 409, json: { error: { code: 'accounting_required_by_pos', message } } } : before(method, path);
+    const res = await sw('adm', 'pos', { on: false });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toEqual({ code: 'accounting_required_by_pos', message });
+  });
+});
