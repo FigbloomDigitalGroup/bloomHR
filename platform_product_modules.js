@@ -47,28 +47,20 @@ export function moduleStates(modules, links) {
 }
 
 /**
- * Adds GET /modules/:id and PUT /modules/:id/:module to a product's console router.
- *   module        the page's product on the platform ("accounting"): the tenant must be linked to it
- *   product       its name in messages ("Figbloom Accounting")
- *   noun          one organisation, in messages ("an Accounting organisation")
- *   notFoundCode  the 404's code
- *   viewDenied    the 403 message for a role that can't see the page
- *   organizations (timeoutMs) => the platform's organisations of the product, as for addProductHrRoutes
- *   admins        (organizationId) => the admins to send (summaryAdmins()), as for addProductHrRoutes
+ * Switching POS, Projects or Operations on for a tenant linked to the page's product, shared by the Products card
+ * (addProductModuleRoutes) and the console's Requests page (platform_product_requests_routes.js):
+ *   readTenant(id)  the platform's tenant, or 404 notFoundCode when it isn't linked to `module`
+ *   switchOn({ id, name, actorEmail, requestId?, parts? })  sends the organisation's admins (409 no_admin with none:
+ *     the platform isn't called) and, with requestId, approves that portal request in the same call
+ * Options as for addProductModuleRoutes.
  */
-export function addProductModuleRoutes(router, { module, product, noun, notFoundCode, viewDenied, tag, send, platformTimeoutMs, organizations, admins }) {
+export function productModuleSwitcher({ module, product, notFoundCode, platformTimeoutMs, organizations, admins }) {
   const notProduct = () => new PlatformError(404, notFoundCode, `That platform account isn't a ${product} organisation.`);
-  const tenantParam = (req) => {
-    const id = String(req.params.id || "");
-    if (!UUID_RE.test(id)) throw new PlatformError(400, "invalid_tenant_id", `That is not ${noun}'s platform ID.`);
-    return id;
-  };
   const readTenant = async (id) => {
     const parts = tenantParts(await callPlatform("GET", `/tenants/${encodeURIComponent(id)}`, null, platformTimeoutMs));
     if (!linkOf(parts.links, module)) throw notProduct();
     return parts;
   };
-  const answer = (id, parts) => ({ organization: { platform_tenant_id: id, modules: moduleStates(parts.modules, parts.links) } });
 
   /** The admins to send for this tenant's organisation (as for Enable HR & Payroll); refused when there are none. */
   const adminsFor = async (id, parts, name) => {
@@ -86,6 +78,39 @@ export function addProductModuleRoutes(router, { module, product, noun, notFound
     }
     return sent;
   };
+
+  const switchOn = async ({ id, name, actorEmail, requestId, parts }) => {
+    const sent = await adminsFor(id, parts ?? (await readTenant(id)), name);
+    const answer = await callPlatform(
+      "PUT",
+      `/tenants/${encodeURIComponent(id)}/modules/${name}`,
+      { status: "active", admins: sent, actor_email: actorEmail, ...(requestId ? { request_id: requestId } : {}) },
+      platformTimeoutMs
+    );
+    return { sent, answer };
+  };
+
+  return { readTenant, switchOn };
+}
+
+/**
+ * Adds GET /modules/:id and PUT /modules/:id/:module to a product's console router.
+ *   module        the page's product on the platform ("accounting"): the tenant must be linked to it
+ *   product       its name in messages ("Figbloom Accounting")
+ *   noun          one organisation, in messages ("an Accounting organisation")
+ *   notFoundCode  the 404's code
+ *   viewDenied    the 403 message for a role that can't see the page
+ *   organizations (timeoutMs) => the platform's organisations of the product, as for addProductHrRoutes
+ *   admins        (organizationId) => the admins to send (summaryAdmins()), as for addProductHrRoutes
+ */
+export function addProductModuleRoutes(router, { module, product, noun, notFoundCode, viewDenied, tag, send, platformTimeoutMs, organizations, admins }) {
+  const { readTenant, switchOn } = productModuleSwitcher({ module, product, notFoundCode, platformTimeoutMs, organizations, admins });
+  const tenantParam = (req) => {
+    const id = String(req.params.id || "");
+    if (!UUID_RE.test(id)) throw new PlatformError(400, "invalid_tenant_id", `That is not ${noun}'s platform ID.`);
+    return id;
+  };
+  const answer = (id, parts) => ({ organization: { platform_tenant_id: id, modules: moduleStates(parts.modules, parts.links) } });
 
   router.get("/modules/:id", async (req, res) => {
     try {
@@ -110,13 +135,10 @@ export function addProductModuleRoutes(router, { module, product, noun, notFound
       if (!caller.email) throw new PlatformError(400, "no_actor_email", "Your login has no email to record this under.");
 
       const parts = await readTenant(id);
-      const sent = on ? await adminsFor(id, parts, name) : null;
-      await callPlatform(
-        "PUT",
-        `/tenants/${encodeURIComponent(id)}/modules/${name}`,
-        on ? { status: "active", admins: sent, actor_email: caller.email } : { status: "suspended", actor_email: caller.email },
-        platformTimeoutMs
-      );
+      // switching on answers the company's open portal request for it too (the platform finds it)
+      let sent = null;
+      if (on) ({ sent } = await switchOn({ id, name, actorEmail: caller.email, parts }));
+      else await callPlatform("PUT", `/tenants/${encodeURIComponent(id)}/modules/${name}`, { status: "suspended", actor_email: caller.email }, platformTimeoutMs);
       console.log(tag, name, on ? "switched on" : "switched off", "for", id, ...(on ? ["admins sent", sent.length] : []));
       res.json(answer(id, await readTenant(id)));
     } catch (err) {

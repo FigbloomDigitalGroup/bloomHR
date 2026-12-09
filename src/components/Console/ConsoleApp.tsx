@@ -22,6 +22,7 @@ import CrmOrganisationsPage from '../Platform/CrmOrganisationsPage';
 import PropertyWorkspacesPage from '../Platform/PropertyWorkspacesPage';
 import AccountingOrganisationsPage from '../Platform/AccountingOrganisationsPage';
 import OverviewPage from '../Platform/OverviewPage';
+import RequestsPage from '../Platform/RequestsPage';
 import PlatformSettingsPage from '../Platform/PlatformSettingsPage';
 import ConsoleLayout, { type ConsoleNavGroup } from './ConsoleLayout';
 import { CreditCard, Inbox, LifeBuoy, Lightbulb, MessageCircleQuestion, Settings2, UserCheck, Wrench, type LucideIcon } from 'lucide-react';
@@ -203,6 +204,7 @@ export default function ConsoleApp() {
     <ConsoleLayout email={email} role={access.role} badges={badges} onSignOut={() => void signOut()} extraNav={[supportNav(supportRole)]}>
       <Routes>
         <Route path="/platform/overview" element={<OverviewPage />} />
+        <Route path="/platform/requests" element={<RequestsPage />} />
         <Route path="/platform/organisations" element={<OrganisationsPage />} />
         <Route path="/platform/rates" element={<PlatformRatesPage />} />
         <Route path="/platform/schools" element={<SchoolsPage />} />
