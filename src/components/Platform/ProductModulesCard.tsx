@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button, Modal, StatusPill } from '../UI';
 import {
-  MODULE_NAMES, SWITCHABLE_MODULES, getProductModules, setProductModule, switchExplain,
+  MODULE_NAMES, SWITCHABLE_MODULES, WITH_ACCOUNTING, getProductModules, setProductModule, switchExplain,
   type ProductModules, type SwitchableModule,
 } from '../../lib/platformProductModules';
 
-// "Products" in an organisation's detail panel (Accounting organisations): POS and Projects, On or Off, with
-// "Switch on" / "Switch off" for Owner/Admin (canManage) and a confirm dialog. Switching POS on switches Accounting on
+// "Products" in an organisation's detail panel (Accounting organisations): POS, Projects and Operations, On or Off, with
+// "Switch on" / "Switch off" for Owner/Admin (canManage) and a confirm dialog. Switching POS or Operations on switches Accounting on
 // too (the dialog says so). A refusal from the platform is shown with its own message.
 
 interface Props {
@@ -48,7 +48,7 @@ export default function ProductModulesCard({ product, name, platformTenantId, ca
       setModules(now);
       const label = MODULE_NAMES[asking.module];
       toast.success(asking.on
-        ? `${name}: ${label} is on${asking.module === 'pos' ? ', and Accounting with it' : ''}.`
+        ? `${name}: ${label} is on${WITH_ACCOUNTING.includes(asking.module) ? ', and Accounting with it' : ''}.`
         : `${name}: ${label} is off.`);
       setAsking(null);
     } catch (err) {

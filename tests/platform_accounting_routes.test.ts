@@ -779,13 +779,18 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     };
   });
 
-  it('GET /modules/:tenantId: Accounting, POS and Projects, for any console role', async () => {
+  it('GET /modules/:tenantId: Accounting, POS, Projects and Operations, for any console role', async () => {
     const res = await call('view', `/modules/${T}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       organization: {
         platform_tenant_id: T,
-        modules: { accounting: { on: true, status: 'active' }, pos: { on: false, status: null }, projects: { on: false, status: 'suspended' } },
+        modules: {
+          accounting: { on: true, status: 'active' },
+          pos: { on: false, status: null },
+          projects: { on: false, status: 'suspended' },
+          operations: { on: false, status: null },
+        },
       },
     });
     expect((await call('view', `/modules/${T_OTHER}`)).status).toBe(404);
@@ -815,6 +820,17 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     expect((await sw('own', 'pos', { on: true }, T_OTHER)).status).toBe(404);
     expect((await (await sw('no-email', 'pos', { on: true })).json()).error.code).toBe('no_actor_email');
     expect(puts()).toEqual([]);
+  });
+
+  it('switches Operations on (active) and off (suspended), like POS', async () => {
+    const res = await sw('adm', 'operations', { on: true });
+    expect(res.status).toBe(200);
+    expect((await res.json()).organization.modules.operations).toEqual({ on: true, status: 'active' });
+    await sw('own', 'operations', { on: false });
+    expect(puts().map((c) => [c.path, c.body])).toEqual([
+      [`/tenants/${T}/modules/operations`, { status: 'active', actor_email: 'adm@figbloom.org' }],
+      [`/tenants/${T}/modules/operations`, { status: 'suspended', actor_email: 'own@figbloom.org' }],
+    ]);
   });
 
   it("passes the platform's refusal and its message through", async () => {
