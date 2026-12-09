@@ -46,9 +46,10 @@ const LEFT_STATUS = /terminat|resign|exit|left|inactive|dismiss/i;
  * former employees) keep everyone.
  */
 export function isCurrentStaff(
-  e: { Status?: string | null; status?: string | null; 'Termination Date'?: string | null; terminationDate?: string | null },
+  e: { Status?: string | null; status?: string | null; 'Termination Date'?: string | null; terminationDate?: string | null; hasLeft?: boolean },
   today: string = localToday()
 ): boolean {
+  if (e.hasLeft) return false;
   if (LEFT_STATUS.test(String(e.Status ?? e.status ?? ''))) return false;
   const ended = String(e['Termination Date'] ?? e.terminationDate ?? '').trim().slice(0, 10);
   return !(/^\d{4}-\d{2}-\d{2}$/.test(ended) && ended <= today);

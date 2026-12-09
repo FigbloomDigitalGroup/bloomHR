@@ -16,6 +16,10 @@ vi.mock('./supabase', () => ({
       const chain = { select: () => chain, order: () => chain, range };
       return chain;
     },
+    rpc: (fn: string) => {
+      calls.push(fn);
+      return Promise.resolve(results[fn]);
+    },
   },
 }));
 
@@ -25,7 +29,7 @@ const row = { 'Employee Number': '005', 'First Name': 'Mike', 'Last Name': 'Otie
 
 beforeEach(() => {
   calls.length = 0;
-  results.employee_termination_dates = { data: [], error: null };
+  results.former_employee_numbers = { data: [], error: null };
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -34,14 +38,14 @@ describe('loadEmployeeDirectory', () => {
     results.employee_directory = { data: [row], error: null };
     const list = await loadEmployeeDirectory();
     expect(list.map((e) => e.fullName)).toEqual(['Mike Otieno']);
-    expect(calls).toEqual(['employee_directory', 'employee_termination_dates']);
+    expect(calls).toEqual(['employee_directory', 'former_employee_numbers']);
   });
 
   it('reads past the 1000-row cap of a single request', async () => {
     const rows = Array.from({ length: 2500 }, (_, i) => ({ ...row, 'Employee Number': String(i + 1) }));
     results.employee_directory = { data: rows, error: null };
     expect(await loadEmployeeDirectory()).toHaveLength(2500);
-    expect(calls).toEqual(['employee_directory', 'employee_directory', 'employee_directory', 'employee_termination_dates']);
+    expect(calls).toEqual(['employee_directory', 'employee_directory', 'employee_directory', 'former_employee_numbers']);
   });
 
   it('falls back to the employees table when the directory cannot be read', async () => {
@@ -49,16 +53,16 @@ describe('loadEmployeeDirectory', () => {
     results.employees = { data: [row], error: null };
     const list = await loadEmployeeDirectory();
     expect(list).toHaveLength(1);
-    expect(calls).toEqual(['employee_directory', 'employees', 'employee_termination_dates']);
+    expect(calls).toEqual(['employee_directory', 'employees', 'former_employee_numbers']);
   });
 
-  it('adds when people leave, so pickers can leave out former staff; without the view everyone is current', async () => {
+  it('marks who has left, so pickers can leave them out; without the function everyone is current', async () => {
     results.employee_directory = { data: [row, { ...row, 'Employee Number': '006' }], error: null };
-    results.employee_termination_dates = { data: [{ 'Employee Number': '006', 'Termination Date': '2026-01-31' }], error: null };
-    expect((await loadEmployeeDirectory()).map((e) => e.terminationDate)).toEqual(['', '2026-01-31']);
+    results.former_employee_numbers = { data: ['006'], error: null };
+    expect((await loadEmployeeDirectory()).map((e) => Boolean(e.hasLeft))).toEqual([false, true]);
 
-    results.employee_termination_dates = { data: null, error: { message: 'relation does not exist', code: '42P01' } };
-    expect((await loadEmployeeDirectory()).map((e) => e.terminationDate)).toEqual(['', '']);
+    results.former_employee_numbers = { data: null, error: { message: 'function does not exist', code: '42883' } };
+    expect((await loadEmployeeDirectory()).map((e) => Boolean(e.hasLeft))).toEqual([false, false]);
   });
 
   it('reports the real error when both fail, and recovers on the next call', async () => {

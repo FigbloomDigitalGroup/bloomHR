@@ -24,8 +24,10 @@ export interface DirectoryEmployee {
   reportsToId: string | null;
   photo: string;
   status: string;
-  /** "Termination Date" as stored ('' when none): with status, whether they still work here (isCurrentStaff). */
+  /** "Termination Date" as stored, when the row has it ('' when none): with status, whether they still work here. */
   terminationDate?: string;
+  /** They have left (former_employee_numbers): the directory knows this without seeing termination dates. */
+  hasLeft?: boolean;
 }
 
 type DirectoryRow = Record<string, string | null>;
@@ -117,18 +119,22 @@ export const loadEmployeeDirectory = async (): Promise<DirectoryEmployee[]> => {
   }
   if (error) throw error;
 
-  // when people leave (employee_termination_dates), so pickers can offer current staff only. Without it (a database
-  // without the view yet) everyone is treated as current, as before.
-  const ends = await fetchAllResult((from, to) =>
-    supabase.from('employee_termination_dates').select('"Employee Number", "Termination Date"').order('Employee Number').range(from, to)
-  );
-  if (ends.error) console.warn('employee_termination_dates could not be read:', ends.error);
-  const endOf = new Map(
-    ((ends.data || []) as unknown as DirectoryRow[]).map((r) => [String(r['Employee Number'] ?? '').trim(), r['Termination Date'] || null])
-  );
+  // who has left (numbers only, no dates), so pickers can offer current staff only. Without it (a database without
+  // the function yet) everyone is treated as current, as before.
+  let left = new Set<string>();
+  try {
+    const gone = await supabase.rpc('former_employee_numbers');
+    if (gone.error) console.warn('former_employee_numbers could not be read:', gone.error);
+    left = new Set(((gone.data || []) as unknown[]).map((n) => String(n ?? '').trim()));
+  } catch (err) {
+    console.warn('former_employee_numbers could not be read:', err);
+  }
 
   return ((data || []) as unknown as DirectoryRow[])
-    .map((row) => toDirectoryEmployee({ ...row, 'Termination Date': row['Termination Date'] ?? endOf.get(String(row['Employee Number'] ?? '').trim()) ?? null }))
+    .map((row) => {
+      const e = toDirectoryEmployee(row);
+      return left.has(e.employeeNumber) ? { ...e, hasLeft: true } : e;
+    })
     .filter((e) => e.employeeNumber);
 };
 

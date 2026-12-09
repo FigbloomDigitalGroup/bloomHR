@@ -44,6 +44,7 @@ describe('isCurrentStaff', () => {
     expect(isCurrentStaff({ Status: 'Resigned' }, TODAY)).toBe(false);
     expect(isCurrentStaff({ status: 'Dismissed' }, TODAY)).toBe(false);
     expect(isCurrentStaff({ status: 'Active', terminationDate: '2026-01-01' }, TODAY)).toBe(false);
+    expect(isCurrentStaff({ status: 'Active', hasLeft: true }, TODAY)).toBe(false);
   });
 
   it('keeps current staff and those leaving later', () => {

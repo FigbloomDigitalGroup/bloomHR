@@ -2,9 +2,8 @@
 --
 -- 1. Who still works here. Someone has left when their Status says so (terminated, inactive, exited, resigned,
 --    dismissed) or their "Termination Date" is today or past. public.employee_is_current() says so in one place.
---      * employee_termination_dates: each colleague's termination date, for the app's pickers (the employee_directory
---        view has no such column, and a column can't be added to it here: older migrations that tests run again
---        redefine it). Tenant-scoped like employee_directory.
+--      * former_employee_numbers(): the employee numbers of the caller's company who have left, for the app's
+--        pickers. Only the numbers: termination dates stay private (employee_directory never shows them).
 --      * work_people() (piece rate, tasks for a team), my_team() (a supervisor's team) and company_directory() (the
 --        staff portal's company page) leave out anyone with a termination date today or past; before, only the
 --        Status was checked.
@@ -33,13 +32,18 @@ language sql stable set search_path = public as $$
 $$;
 grant execute on function public.employee_is_current(text, text) to authenticated;
 
-create or replace view public.employee_termination_dates with (security_barrier = true) as
-  select e."Employee Number", e."Termination Date"
+create or replace function public.former_employee_numbers() returns setof text
+language sql stable security definer set search_path = public as $$
+  select e."Employee Number"::text
   from public.employees e
-  where e.tenant_id = (select public.current_tenant_id())
-    and nullif(btrim(e."Termination Date"), '') is not null;
-revoke all on public.employee_termination_dates from anon;
-grant select on public.employee_termination_dates to authenticated;
+  where auth.uid() is not null
+    and public.current_tenant_id() is not null
+    and e.tenant_id = public.current_tenant_id()
+    and e."Employee Number" is not null
+    and not public.employee_is_current(e."Status", e."Termination Date")
+$$;
+revoke all on function public.former_employee_numbers() from public, anon;
+grant execute on function public.former_employee_numbers() to authenticated;
 
 create or replace function public.work_people()
 returns table (

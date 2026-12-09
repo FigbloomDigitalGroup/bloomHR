@@ -58,12 +58,12 @@ describe('who still works here', () => {
     expect(await is('Dismissed', null)).toBe(false);
   });
 
-  it('the staff portal directory leaves them out; the termination dates are there for the pickers', async () => {
+  it('the staff portal directory leaves them out; the pickers learn who has left (numbers only)', async () => {
     await asUser(db, USER, async () => {
       const people = (await db.query<{ employee_number: string }>('select employee_number from company_directory()')).rows.map((r) => r.employee_number);
       expect(people.sort()).toEqual(['F1', 'F4']);
-      const ends = (await db.query<{ 'Employee Number': string }>('select "Employee Number" from employee_termination_dates')).rows;
-      expect(ends.map((r) => r['Employee Number']).sort()).toEqual(['F2', 'F4']);
+      const gone = (await db.query<{ n: string }>('select former_employee_numbers() n')).rows;
+      expect(gone.map((r) => r.n).sort()).toEqual(['F2', 'F3']);
     });
   });
 
