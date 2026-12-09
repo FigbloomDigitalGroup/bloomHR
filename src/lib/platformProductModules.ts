@@ -1,18 +1,21 @@
 import { apiRequest } from './adminApi';
 
-// Figbloom POS and Figbloom Projects per organisation (its platform account), switched on and off from the console's
+// Figbloom POS, Figbloom Projects and Figbloom Operations per organisation (its platform account), switched on and off from the console's
 // Accounting organisations page: /platform/<product>/modules/:tenantId (their state) and
 // /platform/<product>/modules/:tenantId/:module (switch one, body { on }). See platform_product_modules.js.
-// Switching POS on switches Accounting on too; the platform refuses to switch Accounting off while POS is on, and its
-// message is shown as it is.
+// Switching POS or Operations on switches Accounting on too; the platform refuses to switch Accounting off while either
+// is on, and its message is shown as it is.
 
-export type SwitchableModule = 'pos' | 'projects';
-export const SWITCHABLE_MODULES: SwitchableModule[] = ['pos', 'projects'];
+export type SwitchableModule = 'pos' | 'projects' | 'operations';
+export const SWITCHABLE_MODULES: SwitchableModule[] = ['pos', 'projects', 'operations'];
+/** The products that always come with Accounting (the platform's WITH_ACCOUNTING). */
+export const WITH_ACCOUNTING: SwitchableModule[] = ['pos', 'operations'];
 
 export const MODULE_NAMES: Record<SwitchableModule | 'accounting', string> = {
   accounting: 'Accounting',
   pos: 'POS',
   projects: 'Projects',
+  operations: 'Operations',
 };
 
 export interface ModuleState {
@@ -29,16 +32,16 @@ const NOT_UNDERSTOOD = 'The Figbloom platform sent something the console does no
 
 const modulesOf = (result: { organization?: { modules?: ProductModules } } | null | undefined): ProductModules => {
   const m = result?.organization?.modules;
-  if (!m || !m.pos || !m.projects || !m.accounting) throw new Error(NOT_UNDERSTOOD);
+  if (!m || !m.accounting || SWITCHABLE_MODULES.some((x) => !m[x])) throw new Error(NOT_UNDERSTOOD);
   return m;
 };
 
-/** POS, Projects and Accounting for an organisation's platform account. */
+/** POS, Projects, Operations and Accounting for an organisation's platform account. */
 export async function getProductModules(product: string, platformTenantId: string): Promise<ProductModules> {
   return modulesOf(await apiRequest('GET', `/platform/${product}/modules/${encodeURIComponent(platformTenantId)}`));
 }
 
-/** Switches POS or Projects on or off; returns all three as they are now. */
+/** Switches POS, Projects or Operations on or off; returns them all, and Accounting, as they are now. */
 export async function setProductModule(product: string, platformTenantId: string, module: SwitchableModule, on: boolean): Promise<ProductModules> {
   return modulesOf(await apiRequest('PUT', `/platform/${product}/modules/${encodeURIComponent(platformTenantId)}/${module}`, { on }));
 }
@@ -51,7 +54,7 @@ export function switchExplain(module: SwitchableModule, on: boolean, again = fal
     return `Figbloom ${name} is on but hasn't set this organisation up yet. It is asked again to set it up from the company ` +
       "profile and to invite the organisation's admin. Recorded on the Figbloom platform with your email.";
   }
-  const withAccounting = module === 'pos' ? ' Accounting is switched on too, because POS needs it.' : '';
+  const withAccounting = WITH_ACCOUNTING.includes(module) ? ` Accounting is switched on too, because ${name} needs it.` : '';
   return `Figbloom ${name} sets itself up for this organisation from its company profile and invites the organisation's admin.` +
     `${withAccounting} Recorded on the Figbloom platform with your email.`;
 }

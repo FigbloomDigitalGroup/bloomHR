@@ -1,40 +1,41 @@
-// platform_product_modules.js: Figbloom POS and Figbloom Projects per organisation, switched on and off from the
-// console's Accounting organisations page (POS always comes with Accounting, so an Accounting organisation is where
-// they belong). The platform API does the work (figbloomHR-platform services/platform/src/app.ts,
-// PUT /tenants/{id}/modules/{module}, migration 0019):
+// platform_product_modules.js: Figbloom POS, Figbloom Projects and Figbloom Operations per organisation, switched on
+// and off from the console's Accounting organisations page (POS and Operations always come with Accounting, so an
+// Accounting organisation is where they belong). The platform API does the work (figbloomHR-platform
+// services/platform/src/app.ts, PUT /tenants/{id}/modules/{module}, migrations 0019 and 0020):
 //
-//   - Switching POS on also switches Accounting on (accountingWithPos), in the same transaction.
-//   - Switching Accounting off while POS is on is refused (409 accounting_required_by_pos). Any refusal from the
+//   - Switching POS or Operations on also switches Accounting on (WITH_ACCOUNTING), in the same transaction.
+//   - Switching Accounting off while POS or Operations is on is refused (409 accounting_required_by_pos or
+//     accounting_required_by_operations). Any refusal from the
 //     platform is passed through as it is ({ error: { code, message } }), so the console shows its message.
 //   - Switching on is status "active"; switching off is status "suspended" (a suspended product shows as Off; Switch on
 //     sets it back to "active"). Recorded on the platform as console:<your email>.
 //   - Switching on sends the organisation's admin as the admin to invite (admins), found as for "Enable HR & Payroll"
 //     (platform_product_hr.js: the organisation's administrator from the product's own summary, read by the
-//     organisation's own ID). POS and Projects refuse to set up a new company without one ("No administrator to add"),
+//     organisation's own ID). POS, Projects and Operations refuse to set up a new company without one ("No administrator to add"),
 //     so with no admin to send, the switch-on is refused here (409 no_admin) and the platform isn't called.
 //   - Switching on again while the product is on but hasn't set the company up (no link from it: set_up false) is
 //     allowed: the platform sends platform.module.enabled again while the product hasn't linked the account
 //     (app.ts moduleEnabled()), so a failed set-up can be redone ("Set up again" on the page).
 //
-//   GET /modules/:tenantId (view) -> { organization: { platform_tenant_id, modules: { accounting, pos, projects } } },
+//   GET /modules/:tenantId (view) -> { organization: { platform_tenant_id, modules: { accounting, pos, projects, operations } } },
 //     each { on, status, set_up } (status: the platform's module status, or null when it was never switched on;
 //     set_up: the product has linked the account, i.e. it has a company for it).
-//   PUT /modules/:tenantId/:module (approve_companies), body { on: boolean }, module pos or projects -> the same answer.
+//   PUT /modules/:tenantId/:module (approve_companies), body { on: boolean }, module pos, projects or operations -> the same answer.
 //
 // Only a tenant linked to the page's product (e.g. accounting) is accepted: anything else is a 404.
 import { PlatformError } from "./platform_client.js";
 import { callPlatform, callerWith } from "./platform_school_groups_routes.js";
 import { tenantParts } from "./platform_school_hr_routes.js";
 
-export const SWITCHABLE_MODULES = ["pos", "projects"];
+export const SWITCHABLE_MODULES = ["pos", "projects", "operations"];
 const SHOWN_MODULES = ["accounting", ...SWITCHABLE_MODULES];
-const PRODUCT_NAMES = { pos: "POS", projects: "Projects" };
+const PRODUCT_NAMES = { pos: "POS", projects: "Projects", operations: "Operations" };
 const ON_STATUSES = ["trial", "active", "past_due"];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const linkOf = (links, name) => (links ?? []).find((l) => l?.module === name && l.local_tenant_id) ?? null;
 
-/** { accounting, pos, projects }, each { on, status, set_up }, from the platform's modules and links for a tenant. */
+/** { accounting, pos, projects, operations }, each { on, status, set_up }, from the platform's modules and links for a tenant. */
 export function moduleStates(modules, links) {
   const out = {};
   for (const name of SHOWN_MODULES) {
@@ -102,7 +103,7 @@ export function addProductModuleRoutes(router, { module, product, noun, notFound
       const id = tenantParam(req);
       const name = String(req.params.module || "");
       if (!SWITCHABLE_MODULES.includes(name)) {
-        throw new PlatformError(400, "invalid_module", `Only ${SWITCHABLE_MODULES.join(" and ")} can be switched here.`);
+        throw new PlatformError(400, "invalid_module", `Only ${SWITCHABLE_MODULES.slice(0, -1).join(", ")} and ${SWITCHABLE_MODULES.at(-1)} can be switched here.`);
       }
       const on = req.body?.on;
       if (typeof on !== "boolean") throw new PlatformError(400, "invalid_on", "Say whether to switch it on or off (on: true or false).");

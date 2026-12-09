@@ -754,7 +754,7 @@ describe('HR & Payroll per Accounting organisation (as for Fleet companies)', ()
   });
 });
 
-describe('POS and Projects per Accounting organisation (platform_product_modules.js)', () => {
+describe('POS, Projects and Operations per Accounting organisation (platform_product_modules.js)', () => {
   const T = '8ee5cddc-5016-4e43-8a40-cc92a1d9fb0c';
   const T_OTHER = '88888888-8888-4888-8888-888888888888';
   const ADMIN = { email: 'admin@org_figbloom.co.ke', name: 'Admin of Figbloom', role: 'accounting_admin' };
@@ -783,7 +783,7 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     };
   });
 
-  it('GET /modules/:tenantId: Accounting, POS and Projects, and whether each product set the company up', async () => {
+  it('GET /modules/:tenantId: Accounting, POS, Projects and Operations, and whether each product set the company up', async () => {
     links.push({ module: 'pos', local_tenant_id: 'pos-org-1' });
     modules.push({ module: 'pos', status: 'active' });
     const res = await call('view', `/modules/${T}`);
@@ -795,6 +795,7 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
           accounting: { on: true, status: 'active', set_up: true },
           pos: { on: true, status: 'active', set_up: true },
           projects: off('suspended'),
+          operations: off(),
         },
       },
     });
@@ -853,6 +854,27 @@ describe('POS and Projects per Accounting organisation (platform_product_modules
     // linked to Accounting, but not one of the platform's Accounting organisations
     fake.orgs[0] = org(FIGBLOOM, 'active', 'org_figbloom');
     expect((await sw('own', 'pos', { on: true })).status).toBe(404);
+    expect(puts()).toEqual([]);
+  });
+
+  it("switches Operations on with the organisation's admin, and off (suspended)", async () => {
+    const res = await sw('adm', 'operations', { on: true });
+    expect(res.status).toBe(200);
+    expect((await res.json()).organization.modules.operations).toEqual({ on: true, status: 'active', set_up: false });
+    await sw('own', 'operations', { on: false });
+    expect(puts().map((c) => [c.path, c.body])).toEqual([
+      [`/tenants/${T}/modules/operations`, { status: 'active', admins: [ADMIN], actor_email: 'adm@figbloom.org' }],
+      [`/tenants/${T}/modules/operations`, { status: 'suspended', actor_email: 'own@figbloom.org' }],
+    ]);
+  });
+
+  it('Operations with no admin is refused (409 no_admin), and the platform is not called', async () => {
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_figbloom' ? { ...o, admin: null } : o));
+    const res = await sw('adm', 'operations', { on: true });
+    expect(res.status).toBe(409);
+    const { error } = await res.json();
+    expect(error.code).toBe('no_admin');
+    expect(error.message).toMatch(/Figbloom Operations needs one to set it up/);
     expect(puts()).toEqual([]);
   });
 

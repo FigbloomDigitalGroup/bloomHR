@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button, Modal, StatusPill } from '../UI';
 import {
-  MODULE_NAMES, SWITCHABLE_MODULES, getProductModules, noAdminMessage, setProductModule, switchExplain,
+  MODULE_NAMES, SWITCHABLE_MODULES, WITH_ACCOUNTING, getProductModules, noAdminMessage, setProductModule, switchExplain,
   type ProductModules, type SwitchableModule,
 } from '../../lib/platformProductModules';
 
-// "Products" in an organisation's detail panel (Accounting organisations): POS and Projects, On or Off, with
-// "Switch on" / "Switch off" for Owner/Admin (canManage) and a confirm dialog. Switching POS on switches Accounting on
+// "Products" in an organisation's detail panel (Accounting organisations): POS, Projects and Operations, On or Off, with
+// "Switch on" / "Switch off" for Owner/Admin (canManage) and a confirm dialog. Switching POS or Operations on switches Accounting on
 // too (the dialog says so), and sends the organisation's admin for the product to invite: with no admin email, the
 // switch-on is refused here with a plain message. On but not set up by the product yet (its set-up failed, or is still
 // on its way): "Not set up" with "Set up again", which asks the platform to tell the product again. A refusal from the
@@ -48,7 +48,7 @@ export default function ProductModulesCard({ product, name, platformTenantId, ca
   if (!platformTenantId) return null;
 
   const ask = (a: Asking) => {
-    // POS and Projects can't set up a company without an admin: say so instead of asking the platform
+    // POS, Projects and Operations can't set up a company without an admin: say so instead of asking the platform
     if (a.on && !hasAdmin) {
       toast.error(noAdminMessage(name, a.module));
       return;
@@ -66,7 +66,7 @@ export default function ProductModulesCard({ product, name, platformTenantId, ca
       toast.success(asking.again
         ? `${name}: Figbloom ${label} was asked to set it up again.`
         : asking.on
-          ? `${name}: ${label} is on${asking.module === 'pos' ? ', and Accounting with it' : ''}.`
+          ? `${name}: ${label} is on${WITH_ACCOUNTING.includes(asking.module) ? ', and Accounting with it' : ''}.`
           : `${name}: ${label} is off.`);
       setAsking(null);
     } catch (err) {
