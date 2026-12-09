@@ -76,6 +76,7 @@ let fakeUrl: string;
 let server: Server;
 let base: string;
 let slowBase: string;
+let requestsBase: string;
 let mod: typeof import('../platform_accounting_routes.js');
 let groups: typeof import('../platform_school_groups_routes.js');
 const logs: string[] = [];
@@ -159,11 +160,13 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use('/api/platform/accounting', mod.default);
+  app.use('/api/platform/product-requests', (await import('../platform_product_requests_routes.js')).default);
   app.use('/slow/accounting', mod.createAccountingRouter({ timeoutMs: 150, createTimeoutMs: 150 }));
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   base = `${root}/api/platform/accounting`;
+  requestsBase = `${root}/api/platform/product-requests`;
   slowBase = `${root}/slow/accounting`;
 });
 afterAll(() => {
@@ -886,5 +889,121 @@ describe('POS, Projects and Operations per Accounting organisation (platform_pro
     const res = await sw('adm', 'pos', { on: false });
     expect(res.status).toBe(409);
     expect((await res.json()).error).toEqual({ code: 'accounting_required_by_pos', message });
+  });
+});
+
+describe("the console's Requests page (platform_product_requests_routes.js)", () => {
+  const T = '8ee5cddc-5016-4e43-8a40-cc92a1d9fb0c';
+  const T_HR = '99999999-9999-4999-8999-999999999999';
+  const R_OPS = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const R_HR = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const R_CRM = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const R_OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const ADMIN = { email: 'admin@org_figbloom.co.ke', name: 'Admin of Figbloom', role: 'accounting_admin' };
+  const platformRequest = (id: string, module: string, tenantId: string, name: string) => ({
+    id, tenant_id: tenantId, module, status: 'requested', note: module === 'operations' ? 'For the warehouse' : null,
+    requested_by: { sub: 'sub-mike', email: 'mike@figbloom.org', name: 'Mike' },
+    created_at: '2026-12-09T08:00:00.000Z', decided_at: null, decided_by: null, reason: null,
+    tenant: { id: tenantId, slug: 'x', legal_name: `${name} Ltd`, display_name: name, status: 'active' }, module_status: null,
+  });
+  let open: Row[] = [];
+  let decided: Row[] = [];
+  const rq = (as: string | null, path = '', init: { method?: string; body?: unknown } = {}) => call(as, path, init, requestsBase);
+  const decide = (as: string, id: string, what: string, body: unknown = {}) => rq(as, `/${id}/${what}`, { method: 'POST', body });
+  const writes = () => fake.apiCalls.filter((c) => c.method !== 'GET');
+
+  beforeEach(() => {
+    open = [
+      platformRequest(R_OPS, 'operations', T, 'Figbloom Digital Group'),
+      platformRequest(R_HR, 'hr', T_HR, 'Acme'),
+      platformRequest(R_CRM, 'crm', T_HR, 'Acme'),
+      platformRequest(R_OTHER, 'projects', T_HR, 'Acme'),
+    ];
+    decided = [];
+    fake.orgs[0] = org(FIGBLOOM, 'active', 'org_figbloom', { tenants: [{ id: T, name: 'x', links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] }] });
+    fake.platformOverride = (method, path) => {
+      if (method === 'GET' && path.startsWith('/product-requests?')) return { status: 200, json: { requests: open, counts: { requested: open.length } } };
+      const one = path.match(/^\/product-requests\/([^/?]+)$/);
+      if (method === 'GET' && one) {
+        const found = [...open, ...decided].find((r) => r.id === one[1]);
+        return found ? { status: 200, json: { request: found } } : { status: 404, json: { error: { code: 'request_not_found', message: 'No such product request' } } };
+      }
+      if (method === 'GET' && path === `/tenants/${T}`) {
+        return { status: 200, json: { tenant: { id: T }, modules: [{ module: 'accounting', status: 'active' }], links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] } };
+      }
+      if (method === 'GET' && path === `/tenants/${T_HR}`) return { status: 200, json: { tenant: { id: T_HR }, modules: [], links: [{ module: 'hr', local_tenant_id: 'hr-1' }] } };
+      if (method === 'PUT' && path === `/tenants/${T}/modules/operations`) return { status: 200, json: { module: {}, event: null, request: { id: R_OPS, status: 'approved' } } };
+      if (method === 'POST' && /^\/product-requests\/[^/]+\/(decline|approve)$/.test(path)) return { status: 200, json: { request: {} } };
+      return null;
+    };
+  });
+
+  it('lists every open request for any console role, with only the fields the page needs, and who may decide', async () => {
+    const res = await rq('view');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.can_decide).toBe(false);
+    expect(body.requests[0]).toEqual({
+      id: R_OPS, module: 'operations', status: 'requested',
+      company: { platform_tenant_id: T, name: 'Figbloom Digital Group', status: 'active' },
+      requested_by: { name: 'Mike', email: 'mike@figbloom.org' }, note: 'For the warehouse', created_at: '2026-12-09T08:00:00.000Z',
+      module_status: null, decided_elsewhere: false, can_switch_on: true,
+    });
+    expect(body.requests[1]).toMatchObject({ module: 'hr', decided_elsewhere: true, can_switch_on: false });
+    expect(JSON.stringify(body)).not.toContain('sub-mike');
+    expect((await (await rq('adm')).json()).can_decide).toBe(true);
+    expect((await rq(null)).status).toBe(401);
+    expect(fake.apiCalls.find((c) => c.path.startsWith('/product-requests'))!.path).toBe('/product-requests?status=requested&limit=200');
+  });
+
+  it("approves Operations: switched on with request_id and the organisation's admin", async () => {
+    const res = await decide('adm', R_OPS, 'approve');
+    expect(res.status).toBe(200);
+    expect((await res.json()).request).toMatchObject({ id: R_OPS, status: 'approved' });
+    expect(writes().map((c) => [c.method, c.path, c.body])).toEqual([
+      ['PUT', `/tenants/${T}/modules/operations`, { status: 'active', admins: [ADMIN], actor_email: 'adm@figbloom.org', request_id: R_OPS }],
+    ]);
+  });
+
+  it('refuses to approve without an admin (no_admin), a company that is not an Accounting organisation, or a product not switched on here', async () => {
+    fake.organizations = fake.organizations.map((o) => (o.id === 'org_figbloom' ? { ...o, admin: null } : o));
+    expect((await (await decide('adm', R_OPS, 'approve')).json()).error.code).toBe('no_admin');
+    const other = await (await decide('adm', R_OTHER, 'approve')).json();
+    expect(other.error.code).toBe('not_an_accounting_organization');
+    expect(other.error.message).toMatch(/Mark as done/);
+    expect((await (await decide('adm', R_CRM, 'approve')).json()).error.code).toBe('cannot_switch_on_here');
+    expect(writes()).toEqual([]);
+  });
+
+  it('declines with an optional reason and marks done, recorded under the caller', async () => {
+    expect((await decide('own', R_CRM, 'decline', { reason: '  Not in Uganda yet ' })).status).toBe(200);
+    expect((await decide('own', R_CRM, 'decline')).status).toBe(200);
+    expect((await decide('adm', R_OPS, 'mark-done', { reason: 'On for its Accounting organisation' })).status).toBe(200);
+    expect(writes().map((c) => [c.path, c.body])).toEqual([
+      [`/product-requests/${R_CRM}/decline`, { reason: 'Not in Uganda yet', actor_email: 'own@figbloom.org' }],
+      [`/product-requests/${R_CRM}/decline`, { actor_email: 'own@figbloom.org' }],
+      [`/product-requests/${R_OPS}/approve`, { reason: 'On for its Accounting organisation', actor_email: 'adm@figbloom.org' }],
+    ]);
+  });
+
+  it('only approve_companies decides; HR (decided by the product), closed and unknown requests are refused', async () => {
+    for (const as of ['sup', 'view']) {
+      for (const what of ['approve', 'decline', 'mark-done']) expect((await decide(as, R_OPS, what)).status).toBe(403);
+    }
+    for (const what of ['approve', 'decline', 'mark-done']) expect((await (await decide('own', R_HR, what)).json()).error.code).toBe('decided_elsewhere');
+    expect((await (await decide('own', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'decline')).json()).error.code).toBe('request_not_found');
+    // read one by one, so a request past the list's first 200 is still found; a decided one is refused
+    const R_DONE = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    decided = [{ ...platformRequest(R_DONE, 'pos', T, 'Figbloom Digital Group'), status: 'declined' }];
+    const done = await (await decide('own', R_DONE, 'decline')).json();
+    expect(done.error.code).toBe('request_not_open');
+    expect(done.error.message).toMatch(/it was declined/);
+    // the role is checked before the input: a support login with a bad reason is a 403, not a 400
+    expect((await decide('sup', R_CRM, 'decline', { reason: 42 })).status).toBe(403);
+    expect((await decide('view', R_CRM, 'mark-done', { reason: 'x'.repeat(501) })).status).toBe(403);
+    expect((await decide('own', 'nope', 'decline')).status).toBe(400);
+    expect((await (await decide('no-email', R_CRM, 'decline')).json()).error.code).toBe('no_actor_email');
+    expect((await (await decide('own', R_CRM, 'decline', { reason: 'x'.repeat(501) })).json()).error.code).toBe('invalid_reason');
+    expect(writes()).toEqual([]);
   });
 });

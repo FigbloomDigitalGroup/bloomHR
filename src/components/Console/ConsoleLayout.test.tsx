@@ -130,7 +130,7 @@ describe('the console menu', () => {
   it('starts with the Overview, above the products', () => {
     renderLayout('/platform/overview');
     const links = within(screen.getByRole('navigation', { name: 'Console' })).getAllByRole('link');
-    expect(links.map((a) => a.textContent)).toEqual(['Overview', 'Organisations', 'Statutory rates', 'Schools', 'School groups', 'Companies', 'Organisations', 'Workspaces', 'Organisations']);
+    expect(links.map((a) => a.textContent)).toEqual(['Overview', 'Requests', 'Organisations', 'Statutory rates', 'Schools', 'School groups', 'Companies', 'Organisations', 'Workspaces', 'Organisations']);
     expect(links[0].getAttribute('href')).toBe('/platform/overview');
     expect(links[0].getAttribute('aria-current')).toBe('page');
   });

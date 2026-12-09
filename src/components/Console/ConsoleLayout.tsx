@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  Briefcase, Building2, Calculator, ChevronDown, ChevronLeft, ChevronRight, Contact, GraduationCap, House, LayoutDashboard, LogOut, Menu, Network, Percent,
+  Briefcase, Building2, Calculator, ChevronDown, Inbox, ChevronLeft, ChevronRight, Contact, GraduationCap, House, LayoutDashboard, LogOut, Menu, Network, Percent,
   School, Settings, Truck, Users, X, type LucideIcon,
 } from 'lucide-react';
 import bloomMark from '../../../public/bloom-mark.png';
@@ -76,7 +76,11 @@ const CONSOLE_NAV: ConsoleNavGroup[] = [
 ];
 
 // every product at a glance: first, above the products
-const HOME_NAV: ConsoleNavItem[] = [{ label: 'Overview', path: '/platform/overview', icon: LayoutDashboard }];
+const HOME_NAV: ConsoleNavItem[] = [
+  { label: 'Overview', path: '/platform/overview', icon: LayoutDashboard },
+  // the ERP portal's product requests, every product's (RequestsPage)
+  { label: 'Requests', path: '/platform/requests', icon: Inbox },
+];
 // Figbloom's own, not one product's: at the bottom of the sidebar, above the account
 const PLATFORM_NAV: ConsoleNavItem[] = [
   { label: 'Staff', path: '/platform/staff', icon: Users },
