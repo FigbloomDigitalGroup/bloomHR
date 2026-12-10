@@ -22,6 +22,7 @@ import platformCrmRouter from "./platform_crm_routes.js";
 import platformPropertyRouter from "./platform_property_routes.js";
 import platformAccountingRouter from "./platform_accounting_routes.js";
 import platformProductRequestsRouter from "./platform_product_requests_routes.js";
+import platformDuplicatesRouter from "./platform_duplicates_routes.js";
 import platformHelpdeskRouter from "./platform_helpdesk_routes.js";
 import platformHrAdminRouter from "./platform_hr_admin_routes.js";
 import platformSettingsRouter from "./platform_settings_routes.js";
@@ -100,6 +101,8 @@ export function buildApp({ mpesaRouter, routes = [] } = {}) {
   app.use("/api/platform/accounting", platformAccountingRouter);
   // ...and the ERP portal's product requests ("Add features"), every product's, on the platform
   app.use("/api/platform/product-requests", platformProductRequestsRouter);
+  // ...and duplicate companies: one company with two platform accounts, merged on the platform (design 5.7)
+  app.use("/api/platform/duplicates", platformDuplicatesRouter);
   // ...and Figbloom Support: tickets worked through Figbloom Helpdesk's console API (figbloom-helpdesk README)
   app.use("/api/platform/support", platformHelpdeskRouter);
   // ...and "Invite admin" for a customer's HR company (a school, Fleet company or Property workspace with HR on)
