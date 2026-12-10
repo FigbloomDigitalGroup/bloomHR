@@ -241,3 +241,19 @@ describe('suggestKeep', () => {
     expect(mod.suggestKeep(c('a', [], 1, '2026-03'), c('b', [], 1, '2026-02'))).toBe('b');
   });
 });
+
+describe('stuck deliveries', () => {
+  it('passes supersede_pending only when asked, and shows the pending deliveries', async () => {
+    fake.override = (method, path, body) =>
+      method === 'POST' && path.endsWith('/merge')
+        ? { status: 200, json: { already_merged: false, can_merge: true, changed: !body.dry_run, blockers: [], plan: { ...plan, pending_deliveries: [{ id: '9', module: 'fleet', type: 'platform.member.changed', attempts: 7, has_address: true, blocking: true }] } } }
+        : null;
+    const res = await call('own', '/preview', { method: 'POST', body: { duplicate_id: DUP, keep_id: KEEP, supersede_pending: true } });
+    expect((await res.json()).plan.pending_deliveries).toEqual([{ module: 'fleet', type: 'platform.member.changed', attempts: 7, blocking: true }]);
+    expect(merges()[0].body.supersede_pending).toBe(true);
+    await call('own', '/merge', { method: 'POST', body: { duplicate_id: DUP, keep_id: KEEP, reason: 'same company' } });
+    expect(merges()[1].body).not.toHaveProperty('supersede_pending');
+    await call('own', '/merge', { method: 'POST', body: { duplicate_id: DUP, keep_id: KEEP, reason: 'same company', supersede_pending: 'yes' } });
+    expect(merges()[2].body).not.toHaveProperty('supersede_pending');
+  });
+});

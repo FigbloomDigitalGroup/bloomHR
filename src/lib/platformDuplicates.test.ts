@@ -5,7 +5,7 @@ const report = (plan: Partial<NonNullable<MergeReport['plan']>>): MergeReport =>
   already_merged: false, can_merge: true, changed: false, blockers: [],
   plan: {
     duplicate: { id: 'd', legal_name: 'X' }, target: { id: 't', legal_name: 'X' }, links: [], modules: [], organization: { action: 'none' }, members: [],
-    member_products: 0, requests: [], details: { copied: {}, kept_target: [] }, branches: { action: 'none', count: 0 }, notes: [], ...plan,
+    member_products: 0, requests: [], details: { copied: {}, kept_target: [] }, branches: { action: 'none', count: 0 }, pending_deliveries: [], notes: [], ...plan,
   },
 });
 

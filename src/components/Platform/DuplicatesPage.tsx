@@ -47,6 +47,7 @@ export default function DuplicatesPage() {
   const [report, setReport] = useState<MergeReport | { error: string } | null>(null);
   const [reason, setReason] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [supersede, setSupersede] = useState(false);
   const [busy, setBusy] = useState(false);
   const [manual, setManual] = useState({ duplicate: '', keep: '' });
 
@@ -63,13 +64,16 @@ export default function DuplicatesPage() {
     void fetchList();
   }, [fetchList]);
 
-  const preview = async (c: Choice) => {
+  const preview = async (c: Choice, withSupersede = false) => {
     setChoice(c);
     setReport(null);
-    setReason('');
-    setConfirmed(false);
+    if (!withSupersede) {
+      setReason('');
+      setConfirmed(false);
+    }
+    setSupersede(withSupersede);
     try {
-      setReport(await previewMerge(c.duplicate.id, c.keep.id));
+      setReport(await previewMerge(c.duplicate.id, c.keep.id, withSupersede));
     } catch (err) {
       setReport({ error: err instanceof Error && err.message ? err.message : 'The preview failed. Nothing was changed.' });
     }
@@ -79,7 +83,7 @@ export default function DuplicatesPage() {
     if (!choice) return;
     setBusy(true);
     try {
-      const done = await mergeCompanies(choice.duplicate.id, choice.keep.id, reason);
+      const done = await mergeCompanies(choice.duplicate.id, choice.keep.id, reason, supersede);
       toast.success(done.already_merged ? `${choice.duplicate.name} was already merged.` : `${choice.duplicate.name} merged into ${choice.keep.name}.`);
       setChoice(null);
       void fetchList();
@@ -191,6 +195,20 @@ export default function DuplicatesPage() {
                     </ul>
                   </div>
                 ) : null}
+                {(report.plan?.pending_deliveries.length ?? 0) > 0 && (
+                  <div>
+                    <h3 className="text-xs font-semibold text-ink">Deliveries still waiting (they carry the duplicate's old ID)</h3>
+                    <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+                      {report.plan!.pending_deliveries.map((d, i) => (
+                        <li key={i}>{productLabel(d.module)}: {d.type ?? 'an event'}, {d.attempts} attempt(s){d.blocking ? ' (blocks the merge)' : ''}</li>
+                      ))}
+                    </ul>
+                    <label className="mt-2 flex items-center gap-2 text-xs text-ink">
+                      <input type="checkbox" checked={supersede} onChange={(e) => void preview(choice, e.target.checked)} />
+                      Drop these deliveries when merging (they are marked superseded and never arrive)
+                    </label>
+                  </div>
+                )}
                 {report.blockers.length > 0 && (
                   <div role="alert">
                     <h3 className="text-xs font-semibold text-ink">Can't merge yet</h3>

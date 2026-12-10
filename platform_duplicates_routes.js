@@ -8,7 +8,8 @@
 //        owner), each with which one the console suggests keeping (the one more products are linked to)
 //   POST /preview   (approve_companies)  { duplicate_id, keep_id } -> what merging would do and what stops it; nothing
 //        changes (the platform's dry run)
-//   POST /merge     (approve_companies)  { duplicate_id, keep_id, reason } -> the merge. Refused (409 merge_blocked) with
+//   POST /merge     (approve_companies)  { duplicate_id, keep_id, reason, supersede_pending? } -> the merge.
+//        supersede_pending: drop the duplicate's event deliveries still waiting (preview with it to see the result). Refused (409 merge_blocked) with
 //        the platform's reasons when anything stops it.
 //
 // Owner and Admin only (approve_companies), for the list too: a merge changes which company people and products belong
@@ -91,6 +92,9 @@ export function toReport(r) {
       requests: Array.isArray(plan.requests) ? plan.requests : [],
       details: plan.details ?? { copied: {}, kept_target: [] },
       branches: plan.branches ?? { action: "none", count: 0 },
+      pending_deliveries: Array.isArray(plan.pending_deliveries)
+        ? plan.pending_deliveries.map((d) => ({ module: String(d?.module ?? ""), type: str(d?.type, 100), attempts: Number(d?.attempts) || 0, blocking: d?.blocking === true }))
+        : [],
       notes: Array.isArray(plan.notes) ? plan.notes.map((n) => str(n, 1000)) : [],
     },
   };
@@ -117,12 +121,13 @@ export function createDuplicatesRouter({ timeoutMs = PLATFORM_TIMEOUT_MS } = {})
       const caller = await callerWith(req, "approve_companies", REFUSAL);
       // the permission first, then the input
       const { duplicate, keep } = idsOf(req.body);
+      const supersede = req.body?.supersede_pending === true;
       const reason = dryRun ? (typeof req.body?.reason === "string" && req.body.reason.trim()) || "Preview in the console" : reasonOf(req.body);
       if (!caller.email) throw new PlatformError(400, "no_actor_email", "Your login has no email to record this under.");
       const result = await callPlatform(
         "POST",
         `/tenants/${encodeURIComponent(duplicate)}/merge`,
-        { into: keep, reason: reason.slice(0, MAX_REASON), dry_run: dryRun, actor_email: caller.email },
+        { into: keep, reason: reason.slice(0, MAX_REASON), dry_run: dryRun, ...(supersede ? { supersede_pending: true } : {}), actor_email: caller.email },
         timeoutMs
       );
       if (!dryRun) console.info(`[platform/duplicates] merged ${duplicate} into ${keep} (${caller.email})`);

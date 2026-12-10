@@ -42,6 +42,8 @@ export interface MergeReport {
     requests: { id: string; module: string; action: 'move' | 'approve' | 'cancel'; why: string }[];
     details: { copied: Record<string, string>; kept_target: string[] };
     branches: { action: 'none' | 'move' | 'leave'; count: number };
+    /** the duplicate's event deliveries still waiting; blocking ones stop the merge unless superseded */
+    pending_deliveries: { module: string; type: string | null; attempts: number; blocking: boolean }[];
     notes: (string | null)[];
   };
 }
@@ -57,12 +59,14 @@ export async function listDuplicates(): Promise<DuplicatePair[]> {
   return result.pairs;
 }
 
-export function previewMerge(duplicateId: string, keepId: string): Promise<MergeReport> {
-  return apiRequest<MergeReport>('POST', '/platform/duplicates/preview', { duplicate_id: duplicateId, keep_id: keepId });
+export function previewMerge(duplicateId: string, keepId: string, supersedePending = false): Promise<MergeReport> {
+  return apiRequest<MergeReport>('POST', '/platform/duplicates/preview', { duplicate_id: duplicateId, keep_id: keepId, ...(supersedePending ? { supersede_pending: true } : {}) });
 }
 
-export function mergeCompanies(duplicateId: string, keepId: string, reason: string): Promise<MergeReport> {
-  return apiRequest<MergeReport>('POST', '/platform/duplicates/merge', { duplicate_id: duplicateId, keep_id: keepId, reason: reason.trim() });
+export function mergeCompanies(duplicateId: string, keepId: string, reason: string, supersedePending = false): Promise<MergeReport> {
+  return apiRequest<MergeReport>('POST', '/platform/duplicates/merge', {
+    duplicate_id: duplicateId, keep_id: keepId, reason: reason.trim(), ...(supersedePending ? { supersede_pending: true } : {}),
+  });
 }
 
 export const companyName = (c: Pick<DuplicateCompany, 'legal_name' | 'display_name'>) => c.display_name || c.legal_name || 'Unnamed company';
