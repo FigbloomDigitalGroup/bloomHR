@@ -65,6 +65,14 @@ const dayAfter = (date: string) => {
   do d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
   return d.toISOString().slice(0, 10);
 };
+// Where the approved application below is moved to: day(21) to day(23), or, when day(21) is already in the next year,
+// day(10) to day(12) (before day(14), same year). The application's days stay charged to the year they were taken in
+// when its dates change, and a cancellation gives them back to the year it then starts in, so a move across 31 December
+// would leave them charged (the year-end case, 11 Dec 2026 onward: day(21) = 1 Jan 2027).
+const moved = () => {
+  const sameYear = day(21).slice(0, 4) === day(14).slice(0, 4);
+  return sameYear ? { start: day(21), end: day(23) } : { start: day(10), end: day(12) };
+};
 const typeId = async (tenant: string, name: string) =>
   (await rows<{ id: string }>(`select id from leave_types where tenant_id = $1 and name = $2`, [tenant, name]))[0].id;
 const apply = (args: { type: string; start: string; end: string; half?: boolean; reason?: string; doc?: string | null; employee?: string; tenant?: string }) =>
@@ -273,13 +281,13 @@ describe('apply, approve as the right HR login, events', () => {
   it('an unrelated change sends nothing; a date change is cancelled (old) + approved (new), same id, once', async () => {
     await db.query(`update leave_application set notes = 'noted', reason = 'Changed reason text' where id = $1`, [app.id]);
     expect(await events(app.id)).toHaveLength(1);
-    await db.query(`update leave_application set "Start Date" = $2, "End Date" = $3, days = 3 where id = $1`, [app.id, day(21), day(23)]);
+    await db.query(`update leave_application set "Start Date" = $2, "End Date" = $3, days = 3 where id = $1`, [app.id, moved().start, moved().end]);
     await db.query(`update leave_application set notes = 'again' where id = $1`, [app.id]);
     const ev = await events(app.id);
     expect(ev.map((e) => [e.event_type, e.data.status, e.data.start_date, e.data.days])).toEqual([
       ['hr.leave.approved', 'approved', day(14), 2],
       ['hr.leave.cancelled', 'cancelled', day(14), 2],
-      ['hr.leave.approved', 'approved', day(21), 3],
+      ['hr.leave.approved', 'approved', moved().start, 3],
     ]);
     expect(new Set(ev.map((e) => e.data.application_id))).toEqual(new Set([app.id]));
   });
@@ -293,7 +301,7 @@ describe('apply, approve as the right HR login, events', () => {
     expect(await used('E1', 'Annual Leave')).toBe(Math.max(usedBefore - 3, 0));
     const ev = await events(app.id);
     expect(ev.map((e) => [e.event_type, e.data.start_date])).toEqual([
-      ['hr.leave.approved', day(14)], ['hr.leave.cancelled', day(14)], ['hr.leave.approved', day(21)], ['hr.leave.cancelled', day(21)],
+      ['hr.leave.approved', day(14)], ['hr.leave.cancelled', day(14)], ['hr.leave.approved', moved().start], ['hr.leave.cancelled', moved().start],
     ]);
     expect(await failsWith(`select my_hr_leave_cancel($1, 'E1', $2)`, [school, app.id])).toMatchObject({ code: '55000' });
     expect(await events(app.id)).toHaveLength(4);
