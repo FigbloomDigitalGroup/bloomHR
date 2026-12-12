@@ -40,19 +40,21 @@ describe('upcomingDates', () => {
 });
 
 describe('employeeTable', () => {
-  it('sends every field that has a value, without internal ids or empty columns', () => {
+  it('sends only the allowed fields that have a value, never ID, tax, bank, contact or pay fields', () => {
     const t = employeeTable([
-      { id: 1, tenant_id: 'x', 'First Name': 'Jane', Branch: null, Notes: 'line one\nline | two' },
-      { id: 2, tenant_id: 'x', 'First Name': 'Bob', Branch: '', Notes: null },
+      {
+        id: 1, tenant_id: 'x', 'First Name': 'Jane', Branch: null, 'Job Title': 'Clerk\nSenior | A',
+        'ID Number': '12345678', 'KRA PIN': 'A0001', 'Bank Account': '999', Phone: '0700', Email: 'j@x.com',
+        'Basic Salary': 50000, Notes: 'private',
+      },
+      { id: 2, tenant_id: 'x', 'First Name': 'Bob', Branch: '', 'Job Title': null },
     ]);
-    expect(t).toBe('First Name | Notes\nJane | line one line two\nBob | ');
+    expect(t).toBe('First Name | Job Title\nJane | Clerk Senior A\nBob | ');
   });
 
-  it('falls back to the core columns, then to fewer rows, when the table is too large', () => {
-    const people = Array.from({ length: 50 }, (_, i) => ({ 'First Name': `P${i}`, Notes: 'x'.repeat(100) }));
-    expect(employeeTable(people, 1000)).toMatch(/^First Name\nP0\n[\s\S]*left out: Notes\.\)$/);
-    const fewer = employeeTable(people, 60);
-    expect(fewer).toMatch(/Only the first \d+ of 50 records fit; left out: Notes/);
+  it('sends as many rows as fit when the table is too large, and says so', () => {
+    const people = Array.from({ length: 50 }, (_, i) => ({ 'First Name': `P${i}`, 'Job Title': 'x'.repeat(100) }));
+    expect(employeeTable(people, 1000)).toMatch(/^First Name \| Job Title\nP0 [\s\S]*\(Only the first \d+ of 50 records fit\.\)$/);
   });
 });
 
@@ -77,7 +79,6 @@ describe('employeeTotals', () => {
       '- By Department (2 values): Sales: 2, Finance: 1',
       '- By Branch (2 values): Nairobi: 2, Mombasa: 1',
       '- By Gender (3 values): Female: 1, Male: 1, not recorded: 1',
-      '- Basic salary (2 recorded): lowest KES 50,000, highest KES 70,000, average KES 60,000',
       '- In the next 30 days: 0 birthdays, 0 work anniversaries, 0 contracts ending, 0 probation periods ending',
     ]);
   });
