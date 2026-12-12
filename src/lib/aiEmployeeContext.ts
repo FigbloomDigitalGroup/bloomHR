@@ -8,13 +8,13 @@ import { parseDay } from './contract';
 
 type Employee = Record<string, unknown>;
 
-// columns that say nothing about the person (internal ids, links to pictures)
-const NOISE_COLUMNS = new Set(['id', 'tenant_id', 'created_at', 'ProfileImage']);
-
-// used when the full table is too large to send
-const CORE_COLUMNS = [
-  'Employee Number', 'First Name', 'Last Name', 'Job Title', 'Office', 'Branch', 'Town', 'Gender', 'Employee Type',
-  'Status', 'Start Date', 'Date of Birth', 'Contract End Date', 'Probation End Date', 'Manager', 'Basic Salary',
+// The only employee fields the assistant is sent, person by person. The assistant's answers come from a model run by
+// Anthropic, so a field goes to them only when HR questions need it: never ID, tax, NSSF/SHA or bank numbers, contact
+// details, addresses or pay (people with the Payroll module open payslips through the server's tools instead). A new
+// column on the employees table stays out until it is added here.
+export const ALLOWED_COLUMNS = [
+  'Employee Number', 'First Name', 'Middle Name', 'Last Name', 'Job Title', 'Department', 'Office', 'Branch', 'Town',
+  'Gender', 'Employee Type', 'Status', 'Start Date', 'Date of Birth', 'Contract End Date', 'Probation End Date', 'Manager',
 ];
 
 /** Characters of employee table to send; the server accepts 200,000 characters of context in all. */
@@ -128,14 +128,9 @@ const GROUP_COLUMNS = ['Status', 'Department', 'Branch', 'Town', 'Office', 'Job 
 /** Values listed per grouping; the rest are summed into one "others" entry so a long tail of job titles stays short. */
 const MAX_GROUP_VALUES = 60;
 
-const amount = (value: unknown) => {
-  const n = Number(cell(value).replace(/,/g, ''));
-  return cell(value) !== '' && Number.isFinite(n) ? n : null;
-};
-
 /**
  * Totals worked out over every record given (headcount; how many per status, department, branch, town, office, job
- * title, employee type and gender; salary range; what is coming up in the next `days` days), so counts are right
+ * title, employee type and gender; what is coming up in the next `days` days), so counts are right
  * even when the table sent with them holds only some of the rows. Groupings nobody has a value for are left out.
  */
 export function employeeTotals(employees: Employee[], today: Date, days = 30): string {
@@ -161,15 +156,6 @@ function totalsFor(employees: Employee[], events: UpcomingEvent[], days: number)
     lines.push(`- By ${column} (${counts.size} values): ${shown.join(', ')}`);
   }
 
-  const salaries = employees.map((e) => amount(e['Basic Salary'])).filter((n): n is number => n !== null && n > 0);
-  if (salaries.length) {
-    const min = salaries.reduce((a, b) => Math.min(a, b));
-    const max = salaries.reduce((a, b) => Math.max(a, b));
-    const avg = salaries.reduce((a, b) => a + b, 0) / salaries.length;
-    const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-GB')}`;
-    lines.push(`- Basic salary (${salaries.length} recorded): lowest ${kes(min)}, highest ${kes(max)}, average ${kes(avg)}`);
-  }
-
   const count = (kind: EventKind) => events.filter((ev) => ev.kind === kind).length;
   lines.push(
     `- In the next ${days} days: ${count('birthday')} birthdays, ${count('anniversary')} work anniversaries, ` +
@@ -183,29 +169,19 @@ function table(employees: Employee[], columns: string[]): string {
 }
 
 /**
- * The employee records as a table (" | " between fields), leaving out columns that are empty for everyone. If it is
- * too large, falls back to the core columns, then to as many rows as fit, and says what was left out.
+ * The employee records as a table (" | " between fields): the ALLOWED_COLUMNS that have a value for someone. If it is
+ * too large, as many rows as fit, and a line saying how many were left out.
  */
 export function employeeTable(employees: Employee[], budget = TABLE_BUDGET): string {
   if (employees.length === 0) return 'No employee records.';
-  const present = [...new Set(employees.flatMap((e) => Object.keys(e)))].filter(
-    (c) => !NOISE_COLUMNS.has(c) && employees.some((e) => hasValue(e[c]))
-  );
+  const columns = ALLOWED_COLUMNS.filter((c) => employees.some((e) => hasValue(e[c])));
 
-  const full = table(employees, present);
-  if (full.length <= budget) return full;
-
-  const core = CORE_COLUMNS.filter((c) => present.includes(c));
-  const coreTable = table(employees, core);
-  const left = present.filter((c) => !core.includes(c));
-  if (coreTable.length <= budget) return `${coreTable}\n(Too many records to send every field; left out: ${left.join(', ')}.)`;
-
-  const rows = coreTable.split('\n');
+  const rows = table(employees, columns).split('\n');
   let size = rows[0].length;
   let kept = 1;
   while (kept < rows.length && size + rows[kept].length + 1 <= budget) size += rows[kept++].length + 1;
-  const leftOut = left.length ? `; left out: ${left.join(', ')}` : '';
-  return `${rows.slice(0, kept).join('\n')}\n(Only the first ${kept - 1} of ${employees.length} records fit${leftOut}.)`;
+  if (kept === rows.length) return rows.join('\n');
+  return `${rows.slice(0, kept).join('\n')}\n(Only the first ${kept - 1} of ${employees.length} records fit.)`;
 }
 
 const longDate = (d: Date) => d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
