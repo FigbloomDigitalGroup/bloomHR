@@ -576,3 +576,77 @@ describe('platform.member.changed (company Admins)', () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe('platform.product.switched_on for Operations: existing assets follow the company (HR_OPERATIONS_ASSETS_CONTRACT section 3)', () => {
+  // as platform_operations_enabled(): queued once per (company, event id)
+  const make = (companies: Record<string, string>, assets: number) => {
+    const seen = new Set<string>();
+    const calls: Row[] = [];
+    return {
+      calls,
+      store: {
+        operationsEnabled: async ({ platformTenantId, eventId }: Row) => {
+          calls.push({ platformTenantId, eventId });
+          const tenant = companies[String(platformTenantId)];
+          if (!tenant) return { tenant_id: null, queued: 0 };
+          const key = `${tenant}:${eventId}`;
+          const queued = seen.has(key) ? 0 : assets;
+          seen.add(key);
+          return { tenant_id: tenant, queued };
+        },
+      } as never,
+    };
+  };
+  const ops = (extra: Row = {}) => ({ type: 'platform.product.switched_on', id: 'evt-ops-1', platform_tenant_id: PT, occurred_at: '2026-12-14T10:00:00Z', data: { product: 'operations', platform_tenant_id: PT, switched_on_at: '2026-12-14T10:00:00Z' }, ...extra });
+
+  it('queues every asset of the HR company, never creates or links anything', async () => {
+    const { store: s, calls } = make({ [PT]: 'hr-tenant-9' }, 3);
+    expect(await mod.applyEvent(ops(), { store: s, platform: null as never, env: {} })).toBe('operations: 3 asset(s) queued for company hr-tenant-9');
+    expect(calls).toEqual([{ platformTenantId: PT, eventId: 'evt-ops-1' }]);
+  });
+
+  it('is safe to receive twice: the same event queues nothing more', async () => {
+    const { store: s } = make({ [PT]: 'hr-tenant-9' }, 3);
+    await mod.applyEvent(ops(), { store: s, platform: null as never, env: {} });
+    expect(await mod.applyEvent(ops(), { store: s, platform: null as never, env: {} })).toBe('operations: 0 asset(s) queued for company hr-tenant-9');
+  });
+
+  it('a platform tenant without an HR company: ignored (200), not retried', async () => {
+    const { store: s } = make({}, 3);
+    expect(await mod.applyEvent(ops(), { store: s, platform: null as never, env: {} })).toMatch(/ignored/);
+  });
+
+  it('another product switched on: ignored; platform.module.enabled for operations is still ignored as another module', async () => {
+    const { store: s, calls } = make({ [PT]: 'hr-tenant-9' }, 3);
+    expect(await mod.applyEvent(ops({ data: { product: 'fleet', platform_tenant_id: PT } }), { store: s, platform: null as never, env: {} })).toMatch(/ignored/);
+    expect(await mod.applyEvent(ops({ type: 'platform.module.enabled', data: { module: 'operations' } }), { store: s, platform: null as never, env: {} })).toMatch(/another module/);
+    expect(calls).toEqual([]);
+  });
+
+  it('the platform tenant may come in data only', async () => {
+    const { store: s, calls } = make({ [PT]: 'hr-tenant-9' }, 1);
+    await mod.applyEvent(ops({ platform_tenant_id: undefined }), { store: s, platform: null as never, env: {} });
+    expect(calls).toEqual([{ platformTenantId: PT, eventId: 'evt-ops-1' }]);
+  });
+
+  it('without a platform tenant: 400', async () => {
+    const { store: s, calls } = make({ [PT]: 'hr-tenant-9' }, 3);
+    await expect(mod.applyEvent(ops({ platform_tenant_id: 'nope', data: { product: 'operations' } }), { store: s, platform: null as never, env: {} })).rejects.toMatchObject({ status: 400 });
+    expect(calls).toEqual([]);
+  });
+
+  it('through the route: answered 200 with a receipt, a second delivery is a duplicate', async () => {
+    const original = (store as unknown as Row).operationsEnabled;
+    let n = 0;
+    (store as unknown as Row).operationsEnabled = async () => ({ tenant_id: 'hr-tenant-1', queued: ++n === 1 ? 2 : 0 });
+    try {
+      const r = await deliver(event('platform.product.switched_on', { product: 'operations', platform_tenant_id: PT, switched_on_at: '2026-12-14T10:00:00Z' }), { delivery: 'dlv-ops' });
+      expect(r).toEqual({ status: 200, json: { ok: true, result: 'operations: 2 asset(s) queued for company hr-tenant-1' } });
+      const again = await deliver(event('platform.product.switched_on', { product: 'operations', platform_tenant_id: PT, switched_on_at: '2026-12-14T10:00:00Z' }), { delivery: 'dlv-ops' });
+      expect(again.json).toMatchObject({ duplicate: true });
+      expect(n).toBe(1);
+    } finally {
+      (store as unknown as Row).operationsEnabled = original;
+    }
+  });
+});
