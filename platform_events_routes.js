@@ -9,6 +9,8 @@
 // applied (x-figbloom-delivery, kept in platform_event_receipts) is answered 200 and not applied again. The answer is
 // 2xx only once the event is applied; the platform retries 5xx, 408, 425 and 429, and treats any other 4xx as
 // rejected (an alarm). Events:
+//   platform.module.enabled (module operations)   every asset of the HR company queued as hr.asset.upserted
+//                                         (operationsEnabled(); ERP/HR_OPERATIONS_ASSETS_CONTRACT.md)
 //   platform.module.enabled (module hr)   the customer's HR company (platform_enable_hr()), its admins invited, then
 //                                         PUT /tenants/{id}/links/hr. A repeat re-links and re-sends nothing. The
 //                                         product it came from (enabledSource()) picks its leave chain.
@@ -210,6 +212,8 @@ export function supabaseStore(db = admin) {
       }),
     staffLeft: async ({ platformTenantId, source = "schools", person, leftOn }) =>
       one(await rpc("platform_staff_left", { p_platform_tenant: platformTenantId, p_source: source, p_person: person, p_left_on: leftOn })),
+    operationsEnabled: async ({ platformTenantId, eventId }) =>
+      one(await rpc("platform_operations_enabled", { p_platform_tenant: platformTenantId, p_event_id: eventId })),
     claimEvents: async (limit) => (await rpc("claim_platform_events", { p_limit: limit })) ?? [],
     finishEvent: async (id, ok, error = null, retry = true) =>
       rpc("finish_platform_event", { p_id: id, p_ok: ok, p_error: error, p_retry: retry }),
@@ -299,6 +303,29 @@ export function startMemberReport(company, platform, reportMembers = reportCompa
 }
 
 /**
+ * platform.module.enabled for module operations (ERP/HR_OPERATIONS_ASSETS_CONTRACT.md section 3): the company's
+ * existing assets follow it into Operations. Queues hr.asset.upserted for every asset of the platform tenant's HR
+ * company (platform_operations_enabled()), once per event id: the same event twice queues nothing more. Nothing while
+ * ASSET_EVENTS_ENABLED is off (the go-live backfill sends them later), nor when HR has no company for it.
+ */
+export async function operationsEnabled(event, store) {
+  const platformTenantId = event.platform_tenant_id;
+  if (typeof platformTenantId !== "string" || !UUID_RE.test(platformTenantId)) throw bad("platform_tenant_id is missing");
+  const eventId = typeof event.id === "string" && event.id.trim()
+    ? event.id.trim().slice(0, 150)
+    : typeof event.occurred_at === "string" && event.occurred_at.trim() ? event.occurred_at.trim().slice(0, 150) : null;
+  if (!eventId) throw bad("id is missing");
+  const r = await store.operationsEnabled({ platformTenantId, eventId });
+  if (!r?.tenant_id) {
+    console.log(TAG, "module.enabled operations", platformTenantId, "no HR company");
+    return "ignored (operations: no HR company)";
+  }
+  const queued = Number(r.queued ?? 0);
+  console.log(TAG, "module.enabled operations", platformTenantId, r.tenant_id, "assets queued", queued);
+  return `operations: ${queued} asset(s) queued for company ${r.tenant_id}`;
+}
+
+/**
  * Applies one event. Resolves a short description of what was done (kept with the receipt), or throws an EventError
  * (a refusal or "try later") or any other error (500: tried again).
  */
@@ -307,6 +334,7 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
   if (type === MEMBER_CHANGED) {
     if (!switchOn(env.PLATFORM_COMPANY_ADMINS)) return "ignored (company admins off)";
   } else if (type !== "platform.module.enabled" && !STAFF_EVENTS.has(type)) return "ignored";
+  if (type === "platform.module.enabled" && event.data?.module === "operations") return operationsEnabled(event, store);
   if (type === "platform.module.enabled" && event.data?.module !== "hr") return "ignored (another module)";
 
   const platformTenantId = event.platform_tenant_id;
