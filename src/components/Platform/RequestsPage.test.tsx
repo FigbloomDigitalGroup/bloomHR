@@ -27,8 +27,8 @@ const request = (id: string, module: string, company: string, extra: Partial<Pro
   company: { platform_tenant_id: `t-${id}`, name: company, status: 'active' },
   requested_by: { name: 'Mike Owner', email: 'mike@figbloom.org' },
   note: null, created_at: '2026-12-09T08:00:00.000Z', module_status: null,
-  decided_elsewhere: ['hr', 'schools', 'fleet', 'property'].includes(module),
-  can_switch_on: ['pos', 'projects', 'operations'].includes(module),
+  decided_elsewhere: ['hr', 'schools', 'property'].includes(module),
+  can_switch_on: ['pos', 'projects', 'operations', 'fleet'].includes(module),
   ...extra,
 });
 
@@ -43,6 +43,7 @@ beforeEach(() => {
       request('r-ops', 'operations', 'Figbloom Digital Group', { note: 'For the warehouse' }),
       request('r-crm', 'crm', 'Kiruti Farms'),
       request('r-hr', 'hr', 'Acme Ltd'),
+      request('r-fleet', 'fleet', 'Figbloom Digital Group'),
     ],
   };
   toast.success.mockReset();
@@ -79,6 +80,19 @@ describe('the Requests page', () => {
     await waitFor(() => expect(api.decisions).toEqual([['r-ops', 'approve', '']]));
     await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Operations for Figbloom Digital Group' })).toBeNull());
     expect(toast.success).toHaveBeenCalledWith('Operations for Figbloom Digital Group: approved and switched on.');
+  });
+
+  it('approves Fleet here: no longer waiting in the product', async () => {
+    render(<RequestsPage />);
+    const fleet = await rowOf('Fleet for Figbloom Digital Group');
+    expect(within(screen.getByRole('list', { name: 'Requests waiting for Figbloom' })).getByRole('listitem', { name: 'Fleet for Figbloom Digital Group' })).toBeTruthy();
+    expect(screen.queryByText(/nothing to do on this page/)).toBeNull();
+    fireEvent.click(within(fleet).getByRole('button', { name: 'Approve' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Figbloom Fleet is switched on for this company/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(api.decisions).toEqual([['r-fleet', 'approve', '']]));
+    await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Fleet for Figbloom Digital Group' })).toBeNull());
   });
 
   it('declines with an optional reason, and marks one done', async () => {

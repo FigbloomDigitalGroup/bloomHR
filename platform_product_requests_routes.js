@@ -13,9 +13,17 @@
 //        for a company that already got the product another way (e.g. switched on for its Accounting organisation, a
 //        different platform account from the one it asked on)
 //
-// HR, Schools, Fleet and Property decide their companies themselves (decision webhooks and the console's auto-approve,
+// Fleet (SELF_SETUP_MODULES) is approved here too, on a separate path: the product is switched on for the request's own
+// platform account (PUT /tenants/{id}/modules/fleet { status: "active", request_id, actor_email }, no Accounting
+// organisation needed). The platform marks the request approved, invites the account's owners plus the requester and
+// sends platform.module.enabled (source "portal"); Fleet then creates the company and adds them (Fleet
+// lib/platform/moduleEnabled.js). Decline and Mark as done work for Fleet as for the others. The Fleet companies page
+// (FleetCompaniesPage.tsx) shows Fleet's open requests and uses these same routes.
+//
+// HR, Schools and Property decide their companies themselves (decision webhooks and the console's auto-approve,
 // src/lib/platformAutoApprove.ts): their requests are listed read-only (decided_elsewhere), and the three actions refuse
-// them (409 decided_elsewhere). Every action is recorded on the platform as console:<your email>.
+// them (409 decided_elsewhere). Property doesn't act on platform.module.enabled yet, so switching it on here would
+// approve the request without making a workspace; HR's requests have HR's own flow. Every action is recorded on the platform as console:<your email>.
 import express from "express";
 import { PLATFORM_TIMEOUT_MS, PlatformError } from "./platform_client.js";
 import { MAX_REASON, callPlatform, callerWith, send } from "./platform_school_groups_routes.js";
@@ -25,7 +33,9 @@ import { SWITCHABLE_MODULES, productModuleSwitcher } from "./platform_product_mo
 
 export { MAX_REASON } from "./platform_school_groups_routes.js";
 /** Products that decide their own companies (decision webhooks, auto-approve): shown here, decided there. */
-export const DECIDED_ELSEWHERE = ["hr", "schools", "fleet", "property"];
+export const DECIDED_ELSEWHERE = ["hr", "schools", "property"];
+/** Products that set themselves up from platform.module.enabled: Approve switches them on for the request's own account. */
+export const SELF_SETUP_MODULES = ["fleet"];
 const PAGE = 200; // the platform's largest page
 const TAG = "[platform/product-requests]";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -51,7 +61,7 @@ export function toRequest(r) {
     /** the product's status on the company's account (null: never switched on) */
     module_status: str(r?.module_status, 20),
     decided_elsewhere: DECIDED_ELSEWHERE.includes(module),
-    can_switch_on: SWITCHABLE_MODULES.includes(module),
+    can_switch_on: SWITCHABLE_MODULES.includes(module) || SELF_SETUP_MODULES.includes(module),
   };
 }
 
@@ -135,6 +145,18 @@ export function createProductRequestsRouter({ platformTimeoutMs = PLATFORM_TIMEO
         );
       }
       const tenantId = request.company.platform_tenant_id;
+      if (SELF_SETUP_MODULES.includes(request.module)) {
+        if (!tenantId) throw new PlatformError(502, "platform_unavailable", "The Figbloom platform sent a request with no company.");
+        // admins left out: the platform invites the account's owners, plus the requester (request_id)
+        const answer = await callPlatform(
+          "PUT",
+          `/tenants/${encodeURIComponent(tenantId)}/modules/${encodeURIComponent(request.module)}`,
+          { status: "active", request_id: request.id, actor_email: caller.email },
+          platformTimeoutMs
+        );
+        console.log(TAG, request.module, "approved and switched on for", tenantId);
+        return res.json({ request: { ...request, status: answer?.request?.status ?? "approved" } });
+      }
       let parts;
       try {
         parts = await switcher.readTenant(tenantId);

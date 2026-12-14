@@ -40,6 +40,16 @@ vi.mock('../../lib/platformFleet', async (importOriginal) => ({
   },
 }));
 
+const requests = vi.hoisted(() => ({ list: [] as import('../../lib/platformProductRequests').ProductRequest[], canDecide: true, decisions: [] as unknown[][] }));
+vi.mock('../../lib/platformProductRequests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/platformProductRequests')>()),
+  listProductRequests: () => Promise.resolve({ requests: requests.list, can_decide: requests.canDecide }),
+  decideProductRequest: (id: string, decision: string, reason = '') => {
+    requests.decisions.push([id, decision, reason]);
+    return Promise.resolve();
+  },
+}));
+
 import FleetCompaniesPage from './FleetCompaniesPage';
 import { ConsoleBadgesContext } from '../Console/consoleBadges';
 
@@ -53,6 +63,9 @@ const company = (id: string, name: string, status: FleetCompany['status'], extra
 
 afterEach(cleanup);
 beforeEach(() => {
+  requests.list = [];
+  requests.canDecide = true;
+  requests.decisions = [];
   api.role = 'owner';
   api.platform = { ok: true };
   api.companies = [
@@ -344,5 +357,24 @@ describe('HR & Payroll per company (ERP/FLEET_HR_CONTRACT.md)', () => {
     renderPage();
     expect(within(await rowOf('Swift Couriers')).getByText('Off')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Enable HR/ })).toBeNull();
+  });
+
+  it("shows Fleet's open ERP portal requests and approves or declines them with the Requests page's routes", async () => {
+    const portal = (id: string, module: string, name: string) => ({
+      id, module, status: 'requested', company: { platform_tenant_id: `t-${id}`, name, status: 'active' },
+      requested_by: { name: 'Mike', email: 'mike@figbloom.org' }, note: null, created_at: '2026-12-09T08:00:00.000Z',
+      module_status: null, decided_elsewhere: false, can_switch_on: true,
+    });
+    requests.list = [portal('r-fleet', 'fleet', 'Figbloom Digital Group'), portal('r-pos', 'pos', 'Kiruti Farms'), portal('r-fleet2', 'fleet', 'Acme')];
+    renderPage();
+    const list = await screen.findByRole('list', { name: 'Fleet requests from the ERP portal' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    fireEvent.click(within(within(list).getByRole('listitem', { name: 'Fleet for Figbloom Digital Group' })).getByRole('button', { name: 'Approve' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(requests.decisions).toEqual([['r-fleet', 'approve', '']]));
+    await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Fleet for Figbloom Digital Group' })).toBeNull());
+    fireEvent.click(within(screen.getByRole('listitem', { name: 'Fleet for Acme' })).getByRole('button', { name: 'Decline' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(requests.decisions[1]).toEqual(['r-fleet2', 'decline', '']));
   });
 });

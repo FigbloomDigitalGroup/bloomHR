@@ -3,7 +3,8 @@ import { apiRequest } from './adminApi';
 // The ERP portal's product requests ("Add features" on erp.figbloom.org) in the console's Requests page
 // (/platform/requests; the backend is platform_product_requests_routes.js). Every open request, any product and
 // company. POS, Projects and Operations are approved here (switched on for the company's Accounting organisation with
-// its admin); HR, Schools, Fleet and Property decide their own companies, so theirs are shown read-only. Anyone in the
+// its admin), and Fleet (switched on for the company's account; Fleet sets the company up). HR, Schools and Property
+// decide their own companies, so theirs are shown read-only. Anyone in the
 // console sees them; Owner and Admin decide (the backend checks).
 
 export interface ProductRequest {
@@ -16,9 +17,9 @@ export interface ProductRequest {
   created_at: string | null;
   /** the product's status on the company's account; null when never switched on */
   module_status: string | null;
-  /** HR, Schools, Fleet, Property: decided by the product, read-only here */
+  /** HR, Schools, Property: decided by the product, read-only here */
   decided_elsewhere: boolean;
-  /** POS, Projects, Operations: Approve switches it on */
+  /** POS, Projects, Operations, Fleet: Approve switches it on */
   can_switch_on: boolean;
 }
 
