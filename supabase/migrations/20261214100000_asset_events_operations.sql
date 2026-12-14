@@ -20,8 +20,8 @@
 --                                            the trigger reads it. platform_settings.hr_site_url: where hr_url points.
 --                                            Set with set_asset_events_settings() (service role).
 --   platform_queue_asset_backfill()          hr.asset.upserted for every asset of one company (go-live, or
---                                            platform.module.enabled for Operations). Idempotent per reason.
---   platform_operations_enabled()            platform.module.enabled (module operations): the backfill for the
+--                                            platform.product.switched_on for Operations). Idempotent per reason.
+--   platform_operations_enabled()            platform.product.switched_on (product operations): the backfill for the
 --                                            platform tenant's HR company.
 --   platform_backfill_assets()               the one-off go-live backfill, for one company or every linked one.
 --
@@ -257,7 +257,7 @@ revoke all on function public.platform_queue_asset_backfill(uuid, text) from pub
 grant execute on function public.platform_queue_asset_backfill(uuid, text) to service_role;
 
 /**
- * platform.module.enabled for module operations: the backfill for that platform tenant's HR company. One row:
+ * platform.product.switched_on for product operations: the backfill for that platform tenant's HR company. One row:
  * tenant_id (null when HR has no company for it: nothing to send) and queued.
  */
 create or replace function public.platform_operations_enabled(p_platform_tenant uuid, p_event_id text)
