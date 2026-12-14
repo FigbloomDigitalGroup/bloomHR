@@ -21,6 +21,7 @@ import ModuleGate from '../ProtectedRoutes/ModuleGate';
 
 import { confirmDialog } from '../../lib/confirmDialog';
 import { LoaderBlock } from '../UI/FigbloomLoader';
+import { assetHolder, assignmentFor } from '../../lib/assetHolder';
 type Asset = Database['public']['Tables']['assets']['Row'];
 type Employee = Database['public']['Tables']['employees']['Row'];
 
@@ -101,6 +102,14 @@ const AssetManagement: React.FC = () => {
 
         if (employeesError) throw employeesError;
         setEmployees(employeesData || []);
+
+        // ?asset=<id>: open that asset (the "Open in HR" link from Figbloom Operations)
+        const wanted = new URLSearchParams(window.location.search).get('asset');
+        const linkedAsset = wanted ? (assetsData || []).find(a => a.id === wanted) : undefined;
+        if (linkedAsset) {
+          setSelectedAsset(linkedAsset);
+          setIsViewModalOpen(true);
+        }
 
         // Calculate stats and unique values
         if (assetsData) {
@@ -508,10 +517,8 @@ const AssetManagement: React.FC = () => {
                     fallbackLabel={newAsset.assigned_to || undefined}
                     placeholder="Select Employee"
                     onChange={emp =>
-                      setNewAsset((prev: Partial<Asset>) => ({
-                        ...prev,
-                        assigned_to: emp ? `${emp.firstName} ${emp.lastName} (${emp.employeeNumber})` : '',
-                      }))
+                      // links the employee (assigned_employee_id), keeps their name as text, and when
+                      setNewAsset((prev: Partial<Asset>) => ({ ...prev, ...assignmentFor(emp) }))
                     }
                   />
                 </div>
@@ -772,12 +779,15 @@ const AssetManagement: React.FC = () => {
                 <span className="truncate">{asset.location || 'Unassigned'}</span>
               </div>
 
-              {asset.assigned_to && (
-                <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <User className="w-3 h-3 text-subtle shrink-0" />
-                  <span className="truncate">{asset.assigned_to}</span>
-                </div>
-              )}
+              {(() => {
+                const holder = assetHolder(asset, employees);
+                return holder && (
+                  <div className="flex items-center gap-1.5 text-muted-foreground" title={holder.linked ? 'Linked to the employee record' : undefined}>
+                    <User className={`w-3 h-3 shrink-0 ${holder.linked ? 'text-green-600' : 'text-subtle'}`} />
+                    <span className="truncate">{holder.label}</span>
+                  </div>
+                );
+              })()}
 
               <div className="flex items-center justify-between pt-1">
                 <StatusPill
@@ -982,7 +992,7 @@ const AssetManagement: React.FC = () => {
                   <div className="space-y-1.5 pl-4">
                     <DetailRow label="Department" value={selectedAsset.department} />
                     <DetailRow label="Location" value={selectedAsset.location} />
-                    <DetailRow label="Assigned To" value={selectedAsset.assigned_to} />
+                    <DetailRow label="Assigned To" value={assetHolder(selectedAsset, employees)?.label ?? null} />
                   </div>
                 </div>
 
