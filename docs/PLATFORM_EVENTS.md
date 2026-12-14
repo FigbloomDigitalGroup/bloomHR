@@ -292,3 +292,47 @@ Three parts, each off until its setting is on, so merging changes nothing. Every
 
 Switching on: apply the migration (staging, then production) before merging; then, per environment, the settings in
 both the AWS secret (the API) and Vercel. Run the backfill once members are on.
+
+## Company assets for Figbloom Operations
+
+What bloomHR does in ERP/HR_OPERATIONS_ASSETS_CONTRACT.md sections 2 and 3 (migration
+`20261214100000_asset_events_operations.sql`, `operationsEnabled()` in `platform_events_routes.js`). HR owns its
+assets; Operations shows them read-only, marked "Managed in HR".
+
+| Event | Where | What HR does |
+|---|---|---|
+| `hr.asset.upserted` (sent) | trigger `assets_platform_event` on `assets` → `platform_event_outbox`, sent by `POST /api/platform/outbox/flush` | On every insert and update, in the same transaction: the whole current asset (`asset_event_payload()`): `asset_id`, `version`, tag, name, category, brand, model, serial, status, condition, location, dates as `YYYY-MM-DD`, `purchase_cost` as a decimal string, `currency` (the company profile's base currency, KES by default; null when there is no cost), `holder` (null, or `employee_id`, `employee_number`, `full_name`, `email`, `assigned_at`), `hr_url` (`<hr site>/asset?asset=<id>`, which opens the asset). Queued once per (asset, version). |
+| `hr.asset.deleted` (sent) | same trigger | `{asset_id, version}` (the next version). |
+| `platform.module.enabled` (module `operations`) | `POST /api/platform/events` | `platform_operations_enabled()`: `hr.asset.upserted` for every asset of the platform tenant's HR company, once per event id (a repeat queues nothing more). No HR company: 200, ignored. |
+
+Nothing is queued for a company without `tenants.platform_tenant_id`, or while the switch is off. A failure to queue
+never blocks saving the asset (as `hr.employee.left`); the next change or a backfill sends the whole asset again.
+
+**Columns:** `assets.assigned_employee_id` (an employee of the same company, else refused), `assigned_at` (set when
+the holder changes, cleared when nobody holds it), `version` (1 on insert, +1 on every update, whatever the client
+sends). `assigned_to` stays: the asset form's employee picker fills it with "First Last (Employee Number)", as before
+(notifications and the exit checklist read it); old free-text rows still display. For an old row, the holder sent is
+the employee whose number is in the text's "(...)" when the company has one, else the text alone (`employee_id` null).
+
+### The switch: `ASSET_EVENTS_ENABLED` (default off)
+
+The trigger runs in the database, so the switch lives there, in `platform_settings` (with the HR site address used
+for `hr_url`):
+
+```sql
+select public.set_asset_events_settings(true, 'https://hr.figbloom.org');   -- on (staging: https://hr-staging.figbloom.org)
+select public.set_asset_events_settings(false);                              -- off (the address is kept)
+```
+
+Service role only. Sending still needs `PLATFORM_EVENTS_ENABLED=true` on the backend (the outbox flush).
+
+### Switching on (per environment, staging first)
+
+1. The platform's subscriptions (contract section 1): `operations` ← `hr.asset.upserted`, `hr.asset.deleted`; `hr` ←
+   `platform.module.enabled` for module `operations`.
+2. Apply the migration (`docs/DATABASE_CHANGES.md`), then deploy the backend and the app.
+3. Turn the switch on (above).
+4. Go-live backfill, once, for companies that already have both HR and Operations:
+   `select * from public.platform_backfill_assets();` (every linked company) or
+   `select * from public.platform_backfill_assets('<hr tenant id>');`. Safe to run again: a second run queues nothing.
+   Companies that get Operations later are covered by `platform.module.enabled`.
