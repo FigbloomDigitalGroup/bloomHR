@@ -899,6 +899,8 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
   const R_HR = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const R_CRM = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   const R_OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const R_FLEET = '12121212-1212-4121-8121-121212121212';
+  const R_PROPERTY = '34343434-3434-4343-8343-343434343434';
   const ADMIN = { email: 'admin@org_figbloom.co.ke', name: 'Admin of Figbloom', role: 'accounting_admin' };
   const platformRequest = (id: string, module: string, tenantId: string, name: string) => ({
     id, tenant_id: tenantId, module, status: 'requested', note: module === 'operations' ? 'For the warehouse' : null,
@@ -918,6 +920,8 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
       platformRequest(R_HR, 'hr', T_HR, 'Acme'),
       platformRequest(R_CRM, 'crm', T_HR, 'Acme'),
       platformRequest(R_OTHER, 'projects', T_HR, 'Acme'),
+      platformRequest(R_FLEET, 'fleet', T_HR, 'Figbloom Digital Group'),
+      platformRequest(R_PROPERTY, 'property', T_HR, 'Acme'),
     ];
     decided = [];
     fake.orgs[0] = org(FIGBLOOM, 'active', 'org_figbloom', { tenants: [{ id: T, name: 'x', links: [{ module: 'accounting', local_tenant_id: 'org_figbloom' }] }] });
@@ -933,6 +937,7 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
       }
       if (method === 'GET' && path === `/tenants/${T_HR}`) return { status: 200, json: { tenant: { id: T_HR }, modules: [], links: [{ module: 'hr', local_tenant_id: 'hr-1' }] } };
       if (method === 'PUT' && path === `/tenants/${T}/modules/operations`) return { status: 200, json: { module: {}, event: null, request: { id: R_OPS, status: 'approved' } } };
+      if (method === 'PUT' && path === `/tenants/${T_HR}/modules/fleet`) return { status: 200, json: { module: {}, event: {}, request: { id: R_FLEET, status: 'approved' } } };
       if (method === 'POST' && /^\/product-requests\/[^/]+\/(decline|approve)$/.test(path)) return { status: 200, json: { request: {} } };
       return null;
     };
@@ -950,6 +955,8 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
       module_status: null, decided_elsewhere: false, can_switch_on: true,
     });
     expect(body.requests[1]).toMatchObject({ module: 'hr', decided_elsewhere: true, can_switch_on: false });
+    expect(body.requests[4]).toMatchObject({ module: 'fleet', decided_elsewhere: false, can_switch_on: true });
+    expect(body.requests[5]).toMatchObject({ module: 'property', decided_elsewhere: true, can_switch_on: false });
     expect(JSON.stringify(body)).not.toContain('sub-mike');
     expect((await (await rq('adm')).json()).can_decide).toBe(true);
     expect((await rq(null)).status).toBe(401);
@@ -963,6 +970,27 @@ describe("the console's Requests page (platform_product_requests_routes.js)", ()
     expect(writes().map((c) => [c.method, c.path, c.body])).toEqual([
       ['PUT', `/tenants/${T}/modules/operations`, { status: 'active', admins: [ADMIN], actor_email: 'adm@figbloom.org', request_id: R_OPS }],
     ]);
+  });
+
+  it("approves Fleet on the request's own account, with no Accounting organisation and no admins named", async () => {
+    const res = await decide('own', R_FLEET, 'approve');
+    expect(res.status).toBe(200);
+    expect((await res.json()).request).toMatchObject({ id: R_FLEET, module: 'fleet', status: 'approved' });
+    expect(writes().map((c) => [c.method, c.path, c.body])).toEqual([
+      ['PUT', `/tenants/${T_HR}/modules/fleet`, { status: 'active', request_id: R_FLEET, actor_email: 'own@figbloom.org' }],
+    ]);
+    // no Accounting lookups for Fleet
+    expect(fake.apiCalls.some((c) => c.path === `/tenants/${T_HR}`)).toBe(false);
+  });
+
+  it('declines and marks done Fleet requests; Property stays decided by the product', async () => {
+    expect((await decide('adm', R_FLEET, 'decline', { reason: 'Not yet' })).status).toBe(200);
+    expect((await decide('adm', R_FLEET, 'mark-done')).status).toBe(200);
+    expect(writes().map((c) => [c.path, c.body])).toEqual([
+      [`/product-requests/${R_FLEET}/decline`, { reason: 'Not yet', actor_email: 'adm@figbloom.org' }],
+      [`/product-requests/${R_FLEET}/approve`, { actor_email: 'adm@figbloom.org' }],
+    ]);
+    expect((await (await decide('own', R_PROPERTY, 'approve')).json()).error.code).toBe('decided_elsewhere');
   });
 
   it('refuses to approve without an admin (no_admin), a company that is not an Accounting organisation, or a product not switched on here', async () => {

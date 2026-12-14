@@ -17,6 +17,7 @@ import {
   type FleetAction, type FleetCompaniesList, type FleetCompany, type FleetProblem,
 } from '../../lib/platformFleet';
 import SupportCompanyCard from '../Support/SupportCompanyCard';
+import { PortalRequestsCard } from './ProductRequestDecisions';
 
 // Figbloom Fleet's companies (ERP/FLEET_PLATFORM_CONTRACT.md 3): Fleet's own summaries (owner, plan, vehicles, drivers,
 // trips, last ping) with the platform's decision for each. Approve or reject a new company, suspend or reactivate one:
@@ -175,6 +176,10 @@ export default function FleetCompaniesPage() {
   };
 
   const header = <PageHeader title="Fleet companies" subtitle="Figbloom Fleet's companies: approve new ones, suspend or reactivate a company" />;
+  // the ERP portal's open requests for Fleet (also on the Requests page): Approve switches Fleet on and Fleet makes the company
+  const portalRequests = (
+    <PortalRequestsCard module="fleet" intro="Companies that asked for Fleet in the ERP portal. Approve switches Fleet on for them; Fleet then creates the company and invites them." />
+  );
 
   if (allowed === null) return <FigbloomLoader label="Loading" />;
   if (!allowed) {
@@ -192,6 +197,7 @@ export default function FleetCompaniesPage() {
     return (
       <div className="space-y-4">
         {header}
+        {portalRequests}
         <Card>
           {load.problem === 'not_connected' ? (
             <>
@@ -244,6 +250,8 @@ export default function FleetCompaniesPage() {
           <ConsoleStat label="Trips, last 30 days" value={n(totals.trips)} />
         </ConsoleStatRow>
       )}
+
+      {portalRequests}
 
       <Card>
         <div className="flex flex-wrap items-center gap-2 mb-3">
