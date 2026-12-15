@@ -31,6 +31,7 @@ import { createPlatformHandoffRouter } from "./platform_handoff_routes.js";
 import { createMyHrRouter } from "./my_hr_routes.js";
 import { createCognitoRouter } from "./cognito_routes.js";
 import { createFigbloomBarRouter } from "./figbloom_bar_routes.js";
+import { createOperationsAssetsRouter } from "./operations_assets_routes.js";
 
 /**
  * @param {{ mpesaRouter?: import("express").Router, routes?: { path: string, router: import("express").Router }[] }} options
@@ -81,6 +82,8 @@ export function buildApp({ mpesaRouter, routes = [] } = {}) {
   app.use("/api/attendance", attendanceRouter);
   // each person's own mailbox, read inside the app (FIG-1205)
   app.use("/api/mailbox", mailboxRouter);
+  // the assets a leaving person still holds, from Figbloom Operations over gRPC (exit checklist)
+  app.use("/api/operations-assets", createOperationsAssetsRouter());
   // HR's own events for the platform, sent when pg_cron asks (x-cron-secret)
   app.use("/api/platform/outbox", createOutboxRouter());
   // Figbloom's console (console.figbloom.org): platform admins, who may belong to no company
