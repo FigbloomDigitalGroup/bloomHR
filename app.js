@@ -19,6 +19,7 @@ import platformSchoolGroupsRouter from "./platform_school_groups_routes.js";
 import platformSchoolHrRouter from "./platform_school_hr_routes.js";
 import platformFleetRouter from "./platform_fleet_routes.js";
 import platformCrmRouter from "./platform_crm_routes.js";
+import platformMinistryRouter from "./platform_ministry_routes.js";
 import platformPropertyRouter from "./platform_property_routes.js";
 import platformAccountingRouter from "./platform_accounting_routes.js";
 import platformProductRequestsRouter from "./platform_product_requests_routes.js";
@@ -98,6 +99,7 @@ export function buildApp({ mpesaRouter, routes = [] } = {}) {
   app.use("/api/platform/fleet", platformFleetRouter);
   // ...and Figbloom CRM's organisations: created through CRM, suspended on the platform (ERP/CRM_PLATFORM_CONTRACT.md 3)
   app.use("/api/platform/crm", platformCrmRouter);
+  app.use("/api/platform/ministry", platformMinistryRouter);
   // ...and Figbloom Property's workspaces: self-service, suspended on the platform (ERP/PROPERTY_PLATFORM_CONTRACT.md 3)
   app.use("/api/platform/property", platformPropertyRouter);
   // ...and Figbloom Accounting's organisations: created through Accounting, suspended on the platform (as CRM's; ERP/ACCOUNTING_CONTRACT.md phase 3)

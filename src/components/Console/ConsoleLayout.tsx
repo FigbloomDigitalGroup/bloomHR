@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  Briefcase, Building2, Calculator, ChevronDown, Copy, Inbox, ChevronLeft, ChevronRight, Contact, GraduationCap, House, LayoutDashboard, LogOut, Menu, Network, Percent,
+  Briefcase, Building2, Calculator, ChevronDown, Church, Copy, Inbox, ChevronLeft, ChevronRight, Contact, GraduationCap, House, LayoutDashboard, LogOut, Menu, Network, Percent,
   School, Settings, Truck, Users, X, type LucideIcon,
 } from 'lucide-react';
 import bloomMark from '../../../public/bloom-mark.png';
@@ -62,6 +62,11 @@ const CONSOLE_NAV: ConsoleNavGroup[] = [
     product: 'Figbloom CRM',
     icon: Contact,
     items: [{ label: 'Organisations', path: '/platform/crm/organisations', icon: Building2 }],
+  },
+  {
+    product: 'Figbloom Ministry',
+    icon: Church,
+    items: [{ label: 'Organisations', path: '/platform/ministry/organisations', icon: Building2 }],
   },
   {
     product: 'Figbloom Property',

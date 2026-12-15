@@ -8,6 +8,7 @@ import type { FleetCompaniesList, FleetCompany } from '../../lib/platformFleet';
 import type { CrmOrganisation, CrmOrganisationsList } from '../../lib/platformCrm';
 import type { AccountingOrganisation, AccountingOrganisationsList } from '../../lib/platformAccounting';
 import type { PropertyWorkspace, PropertyWorkspacesList } from '../../lib/platformProperty';
+import type { MinistryOrganisation, MinistryOrganisationsList } from '../../lib/platformMinistry';
 
 const api = vi.hoisted(() => ({
   role: 'viewer' as import('../../lib/platformRoles').PlatformRole | null,
@@ -28,6 +29,9 @@ const api = vi.hoisted(() => ({
   property: null as PropertyWorkspacesList | null,
   propertyErrors: [] as Error[],
   propertyCalls: 0,
+  ministry: null as MinistryOrganisationsList | null,
+  ministryErrors: [] as Error[],
+  ministryCalls: 0,
 }));
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
 vi.mock('../../lib/platformRoles', async (importOriginal) => ({
@@ -83,6 +87,15 @@ vi.mock('../../lib/platformProperty', async (importOriginal) => ({
   },
 }));
 
+vi.mock('../../lib/platformMinistry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/platformMinistry')>()),
+  listMinistryOrganisations: () => {
+    api.ministryCalls += 1;
+    const error = api.ministryErrors.shift();
+    return error ? Promise.reject(error) : Promise.resolve(api.ministry!);
+  },
+}));
+
 import OverviewPage from './OverviewPage';
 import { ConsoleBadgesContext } from '../Console/consoleBadges';
 
@@ -117,6 +130,13 @@ const propertyWorkspace = (id: string, status: string | null, active = true): Pr
   plan_status: null, trial_ends_at: null, properties: 1, units: 10, occupied_units: 8, team_members: 2, tenants: 8,
   platform_organization_id: status ? `org-${id}` : null, platform_tenant_id: null, registered_at: null,
   in_property: true, organization_id: status ? `org-${id}` : null, status, status_reason: null,
+});
+
+const ministryOrg = (id: string, status: string | null, churches: number): MinistryOrganisation => ({
+  id, name: id, ministry_status: 'active', created_at: null, platform_organization_id: status ? `org-${id}` : null,
+  registration_pending: !status, director_pending: false, churches, leaders: 1, disciples: 10, baptisms: 1, missionaries: 0,
+  active_field_phones: 0, records_awaiting_approval: 0, last_sync_at: null, in_ministry: true, organization_id: status ? `org-${id}` : null,
+  status, status_reason: null, owner_email: null,
 });
 
 afterEach(cleanup);
@@ -169,6 +189,13 @@ beforeEach(() => {
   };
   api.propertyErrors = [];
   api.propertyCalls = 0;
+  api.ministry = {
+    truncated: false,
+    platform: { ok: true },
+    organizations: [ministryOrg('a', 'active', 12), ministryOrg('b', 'pending', 3), ministryOrg('c', 'pending', 0)],
+  };
+  api.ministryErrors = [];
+  api.ministryCalls = 0;
 });
 
 const renderPage = () =>
@@ -294,6 +321,25 @@ describe('the console overview', () => {
     fireEvent.click(await within(crm).findByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(figure(card('Figbloom CRM'), 'Organisations')).toBe('3'));
     expect(api.crmCalls).toBe(2);
+  });
+
+  it('shows Figbloom Ministry: organisations, waiting for approval and churches, with a link to its organisations', async () => {
+    renderPage();
+    await waitFor(() => expect(within(card('Figbloom Ministry')).queryByText('Organisations', { selector: 'div' })).toBeTruthy());
+    const ministry = card('Figbloom Ministry');
+    expect(figure(ministry, 'Organisations')).toBe('3');
+    expect(figure(ministry, 'Waiting for approval')).toBe('2');
+    expect(figure(ministry, 'Churches')).toBe('15');
+    expect(within(ministry).getByRole('link', { name: 'Organisations' }).getAttribute('href')).toBe('/platform/ministry/organisations');
+  });
+
+  it("says Ministry isn't connected to the console yet, and the others still show", async () => {
+    api.ministryErrors = [new ApiError("Figbloom Ministry isn't connected to the console yet.", 503, 'ministry_not_connected')];
+    renderPage();
+    const ministry = await screen.findByRole('region', { name: 'Figbloom Ministry' });
+    expect(await within(ministry).findByText("Ministry isn't connected to the console yet")).toBeTruthy();
+    expect(within(ministry).getByText(/MINISTRY_PLATFORM_URL and MINISTRY_PLATFORM_SECRET/)).toBeTruthy();
+    await waitFor(() => expect(figure(card('Figbloom CRM'), 'Organisations')).toBe('3'));
   });
 
   it('shows Figbloom Accounting: organisations and suspended, with a link to its organisations', async () => {
