@@ -61,6 +61,9 @@ describe('the console menu', () => {
     const crm = within(products).getByRole('group', { name: 'Figbloom CRM' });
     expect(within(crm).getAllByRole('link').map((a) => a.textContent)).toEqual(['Organisations']);
     expect(within(crm).getByRole('link', { name: 'Organisations' }).getAttribute('href')).toBe('/platform/crm/organisations');
+    const ministry = within(products).getByRole('group', { name: 'Figbloom Ministry' });
+    expect(within(ministry).getAllByRole('link').map((a) => a.textContent)).toEqual(['Organisations']);
+    expect(within(ministry).getByRole('link', { name: 'Organisations' }).getAttribute('href')).toBe('/platform/ministry/organisations');
     const property = within(products).getByRole('group', { name: 'Figbloom Property' });
     expect(within(property).getAllByRole('link').map((a) => a.textContent)).toEqual(['Workspaces']);
     expect(within(property).getByRole('link', { name: 'Workspaces' }).getAttribute('href')).toBe('/platform/property/workspaces');
@@ -130,7 +133,7 @@ describe('the console menu', () => {
   it('starts with the Overview, above the products', () => {
     renderLayout('/platform/overview');
     const links = within(screen.getByRole('navigation', { name: 'Console' })).getAllByRole('link');
-    expect(links.map((a) => a.textContent)).toEqual(['Overview', 'Requests', 'Duplicates', 'Organisations', 'Statutory rates', 'Schools', 'School groups', 'Companies', 'Organisations', 'Workspaces', 'Organisations']);
+    expect(links.map((a) => a.textContent)).toEqual(['Overview', 'Requests', 'Duplicates', 'Organisations', 'Statutory rates', 'Schools', 'School groups', 'Companies', 'Organisations', 'Organisations', 'Workspaces', 'Organisations']);
     expect(links[0].getAttribute('href')).toBe('/platform/overview');
     expect(links[0].getAttribute('aria-current')).toBe('page');
   });
