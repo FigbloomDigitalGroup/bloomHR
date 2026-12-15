@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Building2, Calculator, Contact, GraduationCap, House, Truck } from 'lucide-react';
+import { ArrowRight, Building2, Calculator, Church, Contact, GraduationCap, House, Truck } from 'lucide-react';
 import { Button, Card, PageHeader } from '../UI';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import { ConsoleStat } from './ConsoleStat';
@@ -10,6 +10,7 @@ import { listSchools, schoolTotals, schoolsProblem, type SchoolsProblem } from '
 import { activeWithin, schoolsNeedingAttention } from '../../lib/consoleAnalytics';
 import { fleetProblem, fleetTotals, listFleetCompanies, type FleetProblem, type FleetTotals } from '../../lib/platformFleet';
 import { crmProblem, crmTotals, listCrmOrganisations, type CrmProblem, type CrmTotals } from '../../lib/platformCrm';
+import { listMinistryOrganisations, ministryProblem, ministryTotals, type MinistryProblem, type MinistryTotals } from '../../lib/platformMinistry';
 import { listPropertyWorkspaces, propertyProblem, propertyTotals, type PropertyProblem, type PropertyTotals } from '../../lib/platformProperty';
 import {
   accountingProblem, accountingTotals, listAccountingOrganisations, type AccountingProblem, type AccountingTotals,
@@ -35,6 +36,8 @@ type SchoolsState = { numbers: SchoolNumbers } | { problem: SchoolsProblem; mess
 type FleetState = { totals: FleetTotals; platformOk: boolean } | { problem: FleetProblem; message: string } | null;
 /** platformOk: whether the platform's statuses came with CRM's list (without them the suspended count is CRM's own) */
 type CrmState = { totals: CrmTotals; platformOk: boolean } | { problem: CrmProblem; message: string } | null;
+/** platformOk: whether the platform's decisions came with Ministry's list (without them nothing shows as waiting) */
+type MinistryState = { totals: MinistryTotals; platformOk: boolean } | { problem: MinistryProblem; message: string } | null;
 /** platformOk: whether the platform's statuses came with Property's list (without them the suspended count is Property's own) */
 type PropertyState = { totals: PropertyTotals; platformOk: boolean } | { problem: PropertyProblem; message: string } | null;
 /** platformOk: whether the platform's statuses came with Accounting's list (without them the suspended count is Accounting's own) */
@@ -72,6 +75,7 @@ export default function OverviewPage() {
   const [schools, setSchools] = useState<SchoolsState>(null);
   const [fleet, setFleet] = useState<FleetState>(null);
   const [crm, setCrm] = useState<CrmState>(null);
+  const [ministry, setMinistry] = useState<MinistryState>(null);
   const [property, setProperty] = useState<PropertyState>(null);
   const [accounting, setAccounting] = useState<AccountingState>(null);
 
@@ -126,6 +130,16 @@ export default function OverviewPage() {
     }
   }, []);
 
+  const loadMinistry = useCallback(async () => {
+    setMinistry(null);
+    try {
+      const { organizations, platform } = await listMinistryOrganisations();
+      setMinistry({ totals: ministryTotals(organizations), platformOk: platform.ok });
+    } catch (err) {
+      setMinistry({ problem: ministryProblem(err), message: err instanceof Error ? err.message : 'Could not load Figbloom Ministry.' });
+    }
+  }, []);
+
   const loadProperty = useCallback(async () => {
     setProperty(null);
     try {
@@ -152,12 +166,14 @@ export default function OverviewPage() {
     void loadSchools();
     void loadFleet();
     void loadCrm();
+    void loadMinistry();
     void loadProperty();
     void loadAccounting();
-  }, [role, loadHr, loadSchools, loadFleet, loadCrm, loadProperty, loadAccounting]);
+  }, [role, loadHr, loadSchools, loadFleet, loadCrm, loadMinistry, loadProperty, loadAccounting]);
 
   // the console menu's badges, from what this page loads anyway
   useConsoleBadge('/platform/organisations', hr && 'totals' in hr ? hr.totals.by_status.pending : null, (c) => `${c} waiting for approval`);
+  useConsoleBadge('/platform/ministry/organisations', ministry && 'totals' in ministry ? ministry.totals.pending : null, (c) => `${c} waiting for approval`);
   useConsoleBadge('/platform/schools', schools && 'numbers' in schools ? schools.numbers.attention : null, (c) => `${c} need attention`);
   const fleetCounts = fleet && 'totals' in fleet ? fleet.totals : null;
   useConsoleBadge('/platform/fleet/companies', fleetCounts ? fleetCounts.pending + fleetCounts.hr_requested : null,
@@ -298,6 +314,38 @@ export default function OverviewPage() {
               <ConsoleStat label="Organisations" value={n(crm.totals.organisations)} sub={`${n(crm.totals.active)} active`} />
               <ConsoleStat label="Suspended" value={n(crm.totals.suspended)}
                 sub={crm.platformOk ? undefined : "as CRM reports it: the platform couldn't be read"} />
+            </div>
+          )}
+        </ProductCard>
+
+        <ProductCard title="Figbloom Ministry" icon={<Church className="w-4 h-4" />} mark="bg-green-tint text-brand"
+          links={[{ label: 'Organisations', to: '/platform/ministry/organisations' }]}>
+          {!ministry ? (
+            <FigbloomLoader label="Loading Figbloom Ministry" size={40} />
+          ) : 'problem' in ministry ? (
+            <div>
+              <p className="text-xs font-semibold text-ink">
+                {ministry.problem === 'not_connected'
+                  ? "Ministry isn't connected to the console yet"
+                  : ministry.problem === 'unavailable'
+                    ? "Figbloom Ministry didn't answer"
+                    : 'Could not load Figbloom Ministry'}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {ministry.problem === 'not_connected'
+                  ? 'The console needs MINISTRY_PLATFORM_URL and MINISTRY_PLATFORM_SECRET. The other products work as usual.'
+                  : ministry.message}
+              </p>
+              {ministry.problem !== 'not_connected' && (
+                <div className="mt-2"><Button variant="secondary" onClick={() => void loadMinistry()}>Try again</Button></div>
+              )}
+            </div>
+          ) : (
+            <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+              <ConsoleStat label="Organisations" value={n(ministry.totals.organisations)} sub={`${n(ministry.totals.active)} active`} />
+              <ConsoleStat label="Waiting for approval" value={n(ministry.totals.pending)}
+                sub={ministry.platformOk ? undefined : "the platform couldn't be read"} />
+              <ConsoleStat label="Churches" value={n(ministry.totals.churches)} />
             </div>
           )}
         </ProductCard>

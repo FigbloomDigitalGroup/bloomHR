@@ -19,6 +19,7 @@ import SchoolsPage from '../Platform/SchoolsPage';
 import SchoolGroupsPage from '../Platform/SchoolGroupsPage';
 import FleetCompaniesPage from '../Platform/FleetCompaniesPage';
 import CrmOrganisationsPage from '../Platform/CrmOrganisationsPage';
+import MinistryOrganisationsPage from '../Platform/MinistryOrganisationsPage';
 import PropertyWorkspacesPage from '../Platform/PropertyWorkspacesPage';
 import AccountingOrganisationsPage from '../Platform/AccountingOrganisationsPage';
 import OverviewPage from '../Platform/OverviewPage';
@@ -213,6 +214,7 @@ export default function ConsoleApp() {
         <Route path="/platform/school-groups" element={<SchoolGroupsPage />} />
         <Route path="/platform/fleet/companies" element={<FleetCompaniesPage />} />
         <Route path="/platform/crm/organisations" element={<CrmOrganisationsPage />} />
+        <Route path="/platform/ministry/organisations" element={<MinistryOrganisationsPage />} />
         <Route path="/platform/property/workspaces" element={<PropertyWorkspacesPage />} />
         <Route path="/platform/accounting/organisations" element={<AccountingOrganisationsPage />} />
         <Route path="/platform/staff" element={<StaffPage currentUserId={session.user.id} />} />
