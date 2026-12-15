@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package figbloom.operations.v1;
+
+option go_package = "github.com/figbloom/erp-operations/api/proto/gen/figbloom/operations/v1;operationsv1";
+
+// AssetService answers live lookups of company assets (HR_OPERATIONS_ASSETS_CONTRACT.md section 5). The assets are
+// read-only copies of those recorded in Figbloom HR and of the vehicles recorded in Figbloom Fleet. Every call needs a Cognito client-credentials access token with
+// the scope operations/assets.read from an allowed client, and the metadata x-figbloom-tenant = the platform tenant id.
+service AssetService {
+  // ListAssets lists the company's assets by name, optionally only those one person holds.
+  rpc ListAssets(ListAssetsRequest) returns (ListAssetsResponse);
+  // GetAsset reads one asset by its Operations id; a deleted or unknown asset is NOT_FOUND.
+  rpc GetAsset(GetAssetRequest) returns (GetAssetResponse);
+}
+
+// HolderFilter selects the assets one person holds.
+message HolderFilter {
+  oneof holder {
+    // The HR employee id (uuid).
+    string employee_id = 1;
+    // The person's e-mail (case-insensitive).
+    string email = 2;
+  }
+}
+
+message ListAssetsRequest {
+  HolderFilter holder = 1;
+  string status = 2;
+  string category = 3;
+  string search = 4;
+  // 1 to 100; 0 means 25.
+  int32 page_size = 5;
+  string page_token = 6;
+  // Only one owning product: "hr" or "fleet"; empty for all.
+  string source = 7;
+}
+
+message ListAssetsResponse {
+  repeated Asset assets = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+message GetAssetRequest {
+  string id = 1;
+}
+
+message GetAssetResponse {
+  Asset asset = 1;
+}
+
+message Holder {
+  // Empty for a legacy free-text holder.
+  string employee_id = 1;
+  string employee_number = 2;
+  string full_name = 3;
+  string email = 4;
+  // RFC 3339; empty when unknown.
+  string assigned_at = 5;
+  // Fleet person id of the driver (Fleet assets); empty for HR assets.
+  string person_id = 6;
+}
+
+message Asset {
+  string id = 1;
+  // The owning product: "hr" or "fleet".
+  string source = 2;
+  // The asset's id in HR for HR assets; for Fleet a stable uuid Operations derives (UUIDv5). See source_record_id.
+  string source_id = 3;
+  int64 source_version = 4;
+  string asset_tag = 5;
+  string name = 6;
+  string category = 7;
+  string brand = 8;
+  string model = 9;
+  string serial_number = 10;
+  // HR's status as is (available, assigned, maintenance, retired, lost).
+  string status = 11;
+  string condition = 12;
+  string location = 13;
+  // YYYY-MM-DD; empty when unknown.
+  string purchase_date = 14;
+  string warranty_expiry = 15;
+  // Decimal string, never a float (OPS-ADR-0001 R9); empty when unknown.
+  string purchase_cost = 16;
+  string currency = 17;
+  // Unset when the asset is not assigned to anyone.
+  Holder holder = 18;
+  string hr_url = 19;
+  // RFC 3339.
+  string updated_at = 20;
+  // The asset's own id in its source product (HR asset uuid, Fleet vehicle id).
+  string source_record_id = 21;
+  // Link to the asset in its source product.
+  string source_url = 22;
+  // Fleet assets: the vehicle's plate and Fleet's vehicle type as is.
+  string plate_number = 23;
+  string vehicle_type = 24;
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Check, Download, FileText, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Download, ExternalLink, FileText, Package, Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button, Card, StatusPill, type StatusTone } from '../UI';
 import { formatDay, parseDay } from '../../lib/contract';
@@ -32,6 +32,7 @@ import {
 } from '../../lib/exits';
 import { LoaderBlock } from '../UI/FigbloomLoader';
 import ExitLetters from './ExitLetters';
+import { loadHeldAssets, SOURCE_LABEL, type HeldAsset, type HeldAssets } from '../../lib/operationsAssetsApi';
 
 export const STATUS_TONE: Record<ExitStatus, StatusTone> = {
   requested: 'warning',
@@ -66,6 +67,120 @@ function Stepper({ status }: { status: ExitStatus }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/** The checklist line for returning one asset. */
+export const returnTitle = (a: HeldAsset) => {
+  const id = a.plate_number || a.asset_tag || a.serial_number;
+  return `Return ${a.name || 'asset'}${id ? ` (${id})` : ''}`;
+};
+
+const NOT_CONNECTED: Record<string, string> = {
+  operations_off: 'Figbloom Operations is not switched on for this company, so assets recorded in Fleet or Operations are not listed here.',
+  no_platform_tenant: 'This company is not linked to the Figbloom platform yet, so assets from other Figbloom products are not listed.',
+  not_configured: 'The asset lookup is not set up on this server yet.',
+};
+
+/**
+ * The assets the leaving person still holds, from every Figbloom product (HR, Fleet, Operations), read live from
+ * Operations (operations_assets_routes.js). Each can be added to the clearance checklist as a "Return ..." item.
+ */
+export function HeldAssetsCard({ exit, items, onChanged }: { exit: ExitRecord; items: ClearanceItem[]; onChanged: () => void }) {
+  const [state, setState] = useState<HeldAssets | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const editable = exit.status === 'approved' || exit.status === 'clearance';
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      setState(await loadHeldAssets(exit.id));
+    } catch (err) {
+      setError(message(err, 'Could not load the assets.'));
+    }
+  }, [exit.id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const titles = new Set(items.map((i) => i.title.trim().toLowerCase()));
+  const missing = state?.connected ? state.assets.filter((a) => !titles.has(returnTitle(a).toLowerCase())) : [];
+
+  const addAll = async (assets: HeldAsset[]) => {
+    setBusy(true);
+    try {
+      let order = items.length;
+      for (const a of assets) await addClearanceItem(exit.id, returnTitle(a), SOURCE_LABEL[a.source] || a.source, ++order);
+      toast.success(assets.length === 1 ? 'Added to the checklist' : `${assets.length} items added to the checklist`);
+      onChanged();
+    } catch (err) {
+      toast.error(message(err, 'Could not add to the checklist.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="text-[13px] font-bold text-ink flex items-center gap-1.5">
+          <Package className="w-4 h-4" /> Assets they still hold
+        </div>
+        {editable && missing.length > 1 && (
+          <Button variant="secondary" disabled={busy} onClick={() => addAll(missing)} icon={<Plus className="w-3.5 h-3.5" />}>
+            Add all to checklist
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <div className="flex items-center gap-2">
+          <p className="m-0 text-[12px] text-status-danger">{error}</p>
+          <Button variant="ghost" onClick={load}>Try again</Button>
+        </div>
+      ) : !state ? (
+        <LoaderBlock label="Looking up their assets" />
+      ) : !state.connected ? (
+        <p className="m-0 text-[12px] text-muted-foreground">{NOT_CONNECTED[state.reason] || 'Assets from other Figbloom products could not be listed.'}</p>
+      ) : state.assets.length === 0 ? (
+        <p className="m-0 text-[12px] text-muted-foreground">They hold no company assets in HR, Fleet or Operations.</p>
+      ) : (
+        <ul className="m-0 p-0 list-none divide-y divide-border">
+          {state.assets.map((a) => {
+            const onList = titles.has(returnTitle(a).toLowerCase());
+            const detail = [a.plate_number || a.asset_tag, a.category, a.serial_number && `S/N ${a.serial_number}`].filter(Boolean).join(' · ');
+            return (
+              <li key={a.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="text-[12.5px] text-ink font-semibold flex items-center gap-1.5">
+                    {a.name || 'Asset'}
+                    <StatusPill label={SOURCE_LABEL[a.source] || a.source} tone="neutral" />
+                  </div>
+                  {detail && <div className="text-[11.5px] text-muted-foreground">{detail}</div>}
+                  {a.assigned_at && <div className="text-[11px] text-subtle">Since {day(a.assigned_at.slice(0, 10))}</div>}
+                </div>
+                <div className="flex items-center gap-2">
+                  {a.source_url && (
+                    <a className="text-[12px] text-brand inline-flex items-center gap-1" href={a.source_url} target="_blank" rel="noopener noreferrer">
+                      Open in {SOURCE_LABEL[a.source] || a.source} <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {onList ? (
+                    <span className="text-[11.5px] text-muted-foreground inline-flex items-center gap-1"><Check className="w-3.5 h-3.5" /> On the checklist</span>
+                  ) : (
+                    editable && (
+                      <Button variant="secondary" disabled={busy} onClick={() => addAll([a])} icon={<Plus className="w-3.5 h-3.5" />}>
+                        Add to checklist
+                      </Button>
+                    )
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
   );
 }
 
@@ -541,6 +656,7 @@ export default function ExitDetail({ exitId, onBack, onChanged }: { exitId: stri
       {exit.status !== 'requested' && exit.status !== 'declined' && exit.status !== 'cancelled' && (
         <>
           <ExitLetters exit={exit} />
+          <HeldAssetsCard exit={exit} items={items} onChanged={load} />
           <Checklist exit={exit} items={items} onChanged={load} />
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
             <Interview exit={exit} interview={interview} onSaved={load} />
