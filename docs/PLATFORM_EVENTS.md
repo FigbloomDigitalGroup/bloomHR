@@ -227,7 +227,7 @@ HR staging settings). The platform needs the `property` subscriptions (ERP/PROPE
 
 ## Figbloom Ministry (ERP/MINISTRY_HR_CONTRACT.md, decided 2026-12-16)
 
-Product id `ministry` (migration `20261216100000_platform_ministry_hr.sql`, which adds `ministry` to
+Product id `ministry` (migration `20261216110000_platform_ministry_hr.sql`, which adds `ministry` to
 `platform_sources()`):
 
 - **Staff:** `ministry.staff.created|updated` (`{schema_version, person_id (uuid), kind missionary|farm_worker, version,

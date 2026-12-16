@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// Figbloom Ministry + HR (20261216100000_platform_ministry_hr.sql, ERP/MINISTRY_HR_CONTRACT.md sections 3 to 7):
+// Figbloom Ministry + HR (20261216110000_platform_ministry_hr.sql, ERP/MINISTRY_HR_CONTRACT.md sections 3 to 7):
 //   platform_upsert_ministry_staff()   a draft employee per ticked missionary or farm worker, mapped with source
 //                                      'ministry'; versioned (stale versions change nothing); country only when shared;
 //                                      start date only on create; hr.employee.linked queued once for a new person

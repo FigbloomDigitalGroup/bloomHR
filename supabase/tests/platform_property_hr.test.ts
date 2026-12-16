@@ -61,8 +61,8 @@ describe('platform.module.enabled for a Property workspace', () => {
     expect(await source(fleet)).toBe('fleet');
     expect(await steps(fleet)).toEqual([['leave_approver', null, null], ['role', 'ADMIN', 'Company admin']]);
   });
-  it('platform_sources() names all three products', async () => {
-    expect((await rows<{ s: string[] }>(`select platform_sources() s`))[0].s).toEqual(['schools', 'fleet', 'property']);
+  it('platform_sources() names every product that hears HR events (Ministry since 20261216110000)', async () => {
+    expect((await rows<{ s: string[] }>(`select platform_sources() s`))[0].s).toEqual(['schools', 'fleet', 'property', 'ministry']);
   });
   it('platform_leave_chain() is a no-op on the right chain', async () => {
     expect((await rows<{ v: J }>(`select platform_leave_chain($1) v`, [property]))[0].v).toMatchObject({ chain: 'already_set', source: 'property' });
