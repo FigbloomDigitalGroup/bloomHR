@@ -144,6 +144,8 @@ describe('the backfill hint: an HR administrator decides', () => {
 
 describe("Ministry's fields stay Ministry's", () => {
   it('a signed-in user cannot change the name, job title or shared country; other fields are fine', async () => {
+    // an earlier test withheld Ruth's country (version 3); Ministry shares it again
+    expect((await upsert(PT, RUTH, fields({ version: 4, last: 'Mwangi' }))).outcome).toBe('updated');
     const n = (await rows<J>(`select employee_number from external_people where tenant_id = $1 and external_id = $2`, [slm, RUTH]))[0].employee_number;
     await expect(asUser(db, ADMIN, () => db.query(`update employees set "Last Name" = 'X' where tenant_id = $1 and "Employee Number" = $2`, [slm, n])))
       .rejects.toThrow(/changed in Ministry/);
