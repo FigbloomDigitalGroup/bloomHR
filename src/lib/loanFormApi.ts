@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { IN_LIST_SIZE, chunks } from './fetchAll';
 import { openPrivateFile, randomFileName } from './privateFiles';
+import { checkedUpload } from './uploadSafety';
 import { imagesLoaded } from './offers';
 import { loadCompanyProfile } from './companyProfile';
 import {
@@ -25,7 +26,7 @@ import type { EmployeeLoan } from './loansApi';
 // Reading and acting on loan forms (migration 20261118100000). The database checks who may sign, upload and review,
 // and holds payout until the signed form is accepted; these only call it.
 
-const BUCKET = 'loan-forms';
+const BUCKET = 'loan-forms' as const;
 
 const fail = (error: { message?: string } | null, fallback: string): never => {
   throw new Error(error?.message || fallback);
@@ -466,7 +467,7 @@ export async function uploadSignedForm(loan: { id: string }, file: File): Promis
   const { data: profile, error: profileError } = await supabase.from('employee_loans').select('tenant_id').eq('id', loan.id).maybeSingle();
   if (profileError || !profile) fail(profileError, 'Loan not found.');
   const path = `${profile!.tenant_id}/${loan.id}/signed-${randomFileName(file.name)}`;
-  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: 'application/pdf', upsert: false });
+  const { error: uploadError } = await checkedUpload(BUCKET, path, file, { upsert: false });
   if (uploadError) fail(uploadError, 'The signed form was not uploaded.');
   const { error } = await supabase.rpc('loan_form_submit', { p_loan: loan.id, p_path: path, p_file_name: file.name.slice(0, 255) });
   if (error) fail(error, 'The signed form was not uploaded.');
@@ -482,7 +483,7 @@ export async function attachSignedForm(loan: { id: string }, file: File): Promis
   const { data: row, error: rowError } = await supabase.from('employee_loans').select('tenant_id').eq('id', loan.id).maybeSingle();
   if (rowError || !row) fail(rowError, 'Loan not found.');
   const path = `${row!.tenant_id}/${loan.id}/signed-${randomFileName(file.name)}`;
-  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: 'application/pdf', upsert: false });
+  const { error: uploadError } = await checkedUpload(BUCKET, path, file, { upsert: false });
   if (uploadError) fail(uploadError, 'The signed form was not attached.');
   const { error } = await supabase.rpc('loan_form_attach', { p_loan: loan.id, p_path: path, p_file_name: file.name.slice(0, 255) });
   if (error) fail(error, 'The signed form was not attached.');

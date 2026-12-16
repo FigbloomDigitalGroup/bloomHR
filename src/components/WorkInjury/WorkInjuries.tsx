@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { ACCEPTED_FILES } from '../../lib/employeeDocuments';
 import { AlertTriangle, BookOpen, Download, FileText, HeartPulse, Paperclip, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { Button, Card, EmployeePicker, EmptyState, Modal, PageHeader, StatusPill } from '../UI';
 import type { StatusTone } from '../UI';
@@ -380,7 +381,7 @@ function CaseFiles({ caseId }: { caseId: string }) {
         <input aria-label="What the file is" placeholder="What is it? (e.g. Medical report)" className={`${inputClass} !w-56`} value={label} onChange={(e) => setLabel(e.target.value)} />
         <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-tile border border-border text-[12px] font-semibold cursor-pointer bg-white">
           <Plus className="w-3.5 h-3.5" /> {busy ? 'Uploading...' : 'Add a file'}
-          <input type="file" className="hidden" disabled={busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
+          <input type="file" accept={ACCEPTED_FILES} className="hidden" disabled={busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
         </label>
       </div>
     </div>

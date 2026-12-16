@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { fetchAll } from './fetchAll';
 import { currentUserAndTenant, randomFileName, signedFileUrl } from './privateFiles';
+import { checkedUpload } from './uploadSafety';
 import type {
   Task, TaskActivity, TaskAttachment, TaskComment, TaskLabel, TaskPriority, TaskProject, TaskStatus, TaskTemplate, TaskViewer,
 } from './tasks';
@@ -267,7 +268,7 @@ export async function uploadAttachment(taskId: string, file: File): Promise<void
   if (file.size > MAX_ATTACHMENT_BYTES) throw new Error('Files can be up to 250 MB');
   const { userId, tenantId } = await currentUserAndTenant();
   const path = `${tenantId}/${taskId}/${randomFileName(file.name)}`;
-  const { error: upErr } = await supabase.storage.from(TASK_ATTACHMENTS_BUCKET).upload(path, file, { contentType: file.type || undefined });
+  const { error: upErr } = await checkedUpload(TASK_ATTACHMENTS_BUCKET, path, file);
   if (upErr) fail(upErr, 'Could not upload the file');
   const { error } = await supabase.from('task_attachments').insert({
     task_id: taskId, path, file_name: file.name.slice(0, 300), size_bytes: file.size, content_type: file.type || null, uploaded_by: userId,

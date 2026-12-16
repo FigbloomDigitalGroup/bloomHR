@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Card } from '../UI';
 import { supabase } from '../../lib/supabase';
 import { uploadUserAvatar } from '../../lib/avatarStorage';
+import { acceptFor, uploadProblem } from '../../lib/uploadSafety';
 import { saveMyAvatar } from '../../lib/preferences';
 import { MY_PREFERENCES_KEY, useMyPreferences } from '../../hooks/useMyPreferences';
 
@@ -26,7 +27,8 @@ export default function ProfilePicture() {
 
   const onPick = async (file?: File) => {
     if (!file) return;
-    if (!file.type.startsWith('image/')) return void toast.error('Please choose an image file.');
+    const problem = uploadProblem('employeeavatar', file);
+    if (problem) return void toast.error(problem);
     if (file.size > MAX_BYTES) return void toast.error('That picture is over 3 MB. Please choose a smaller one.');
     setBusy(true);
     try {
@@ -74,7 +76,7 @@ export default function ProfilePicture() {
           </div>
         )}
         <div className="flex flex-wrap gap-2">
-          <input ref={input} type="file" accept="image/*" className="sr-only" aria-label="Choose a profile picture" onChange={(e) => onPick(e.target.files?.[0])} />
+          <input ref={input} type="file" accept={acceptFor('employeeavatar')} className="sr-only" aria-label="Choose a profile picture" onChange={(e) => onPick(e.target.files?.[0])} />
           <button type="button" disabled={busy} onClick={() => input.current?.click()} className="rounded-tile bg-brand px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-brand-dark disabled:opacity-60">
             {busy ? 'Saving…' : url ? 'Change picture' : 'Upload picture'}
           </button>

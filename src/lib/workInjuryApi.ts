@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile, randomFileName } from './privateFiles';
 import { fileProblem } from './employeeDocuments';
+import { checkedUpload } from './uploadSafety';
 import type { WibaCover, WorkInjuryCase } from './workInjury';
 import type { ReportEmployee } from './workInjuryPdf';
 
@@ -137,7 +138,7 @@ export async function addCaseDocument(caseId: string, file: File, label: string)
   if (problem) throw new Error(problem);
   const { userId, tenantId } = await currentUserAndTenant();
   const path = `${tenantId}/${userId}/work-injuries/${caseId}/${randomFileName(file.name)}`;
-  const stored = await supabase.storage.from('documents').upload(path, file, { contentType: file.type || undefined, upsert: false });
+  const stored = await checkedUpload('documents', path, file, { upsert: false });
   if (stored.error) fail(stored.error, 'The file was not uploaded.');
   const { error } = await supabase.from('work_injury_documents').insert({ case_id: caseId, file_path: path, file_name: file.name, label: label.trim() || null });
   if (error) {

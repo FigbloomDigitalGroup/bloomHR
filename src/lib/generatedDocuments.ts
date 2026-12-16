@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile } from './privateFiles';
+import { checkedUpload } from './uploadSafety';
 
 // The archive of documents the app makes (migration 20261026000000): each PDF is kept in the private
 // "generated-documents" bucket under <company>/<kind>/, with a generated_documents row saying what it is, about whom,
@@ -52,9 +53,7 @@ export interface NewDocument {
 export async function archiveDocument(doc: NewDocument): Promise<GeneratedDocument> {
   const { tenantId } = await currentUserAndTenant();
   const path = `${tenantId}/${doc.kind}/${crypto.randomUUID()}.pdf`;
-  const { error: uploadError } = await supabase.storage
-    .from('generated-documents')
-    .upload(path, doc.pdf, { contentType: 'application/pdf', upsert: false });
+  const { error: uploadError } = await checkedUpload('generated-documents', path, doc.pdf, { upsert: false, name: `${doc.kind}.pdf` });
   if (uploadError) fail(uploadError, 'The document was not saved.');
   const { data, error } = await supabase
     .from('generated_documents')

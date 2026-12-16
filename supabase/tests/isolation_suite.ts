@@ -24,7 +24,9 @@ const ADMIN_B = '00000000-0000-0000-0000-00000000b0ad';
 // identity_links links a login to its Figbloom (Cognito) account, across all of that person's companies; backend only (identity_links.test.ts).
 // attendance_scanner_unregistered is a door scanner that called in before any company registered its serial, so it has
 // no company yet; nobody reads it directly (HR asks about one serial they typed); attendance_scanners.test.ts.
-const NOT_TENANT_OWNED = ['tenants', 'permissions', 'user_profiles', 'memberships', 'user_preferences', 'Employee_Records_Duplicate', 'kenya_branches_duplicate', 'statutory_rates', 'document_types', 'banks', 'bank_branches', 'platform_admins', 'platform_rate_changes', 'attendance_scanner_unregistered', 'platform_settings', 'tenant_status_changes', 'platform_admin_changes', 'platform_event_receipts', 'platform_handoff_log', 'identity_links'];
+// file_scans is the upload scan queue: one row per stored file in every bucket, some (careers CVs, older files) with no
+// company known; the scan worker only, people get a file's status through file_scan_status() (upload_safety.test.ts).
+const NOT_TENANT_OWNED = ['tenants', 'permissions', 'user_profiles', 'memberships', 'user_preferences', 'Employee_Records_Duplicate', 'kenya_branches_duplicate', 'statutory_rates', 'document_types', 'banks', 'bank_branches', 'platform_admins', 'platform_rate_changes', 'attendance_scanner_unregistered', 'platform_settings', 'tenant_status_changes', 'platform_admin_changes', 'platform_event_receipts', 'platform_handoff_log', 'identity_links', 'file_scans'];
 
 let db: PGlite;
 

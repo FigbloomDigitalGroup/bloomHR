@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { acceptFor, uploadProblem } from '../../lib/uploadSafety';
 import { Button, Card, EmptyState, PageHeader, StatusPill } from '../UI';
 import { EXIT_TONE } from './ResignationCards';
 import { formatDay, parseDay } from '../../lib/contract';
@@ -106,6 +107,11 @@ export default function MyResignation() {
       toast.error('The letter is larger than 10 MB');
       return;
     }
+    const letterProblem = letter ? uploadProblem('documents', letter) : null;
+    if (letterProblem) {
+      toast.error(letterProblem);
+      return;
+    }
     setBusy(true);
     try {
       await submitResignation(state.employeeNumber as string, { lastWorkingDay: lastDay, reason, letter });
@@ -168,7 +174,7 @@ export default function MyResignation() {
               <input
                 id="resign-letter"
                 type="file"
-                accept=".pdf,.doc,.docx,image/*"
+                accept={acceptFor('documents')}
                 className="block w-full text-[12.5px] text-ink"
                 onChange={(e) => setLetter(e.target.files?.[0] ?? null)}
               />

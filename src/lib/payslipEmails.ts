@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { checkedUpload } from './uploadSafety';
 
 // Payslips emailed with their PDF attached (FIG-732, migration 20261019600000).
 //   1. queue_payslip_emails(run): a row per payslip of an approved run in payslip_emails (skipped, with the reason, when
@@ -127,7 +128,7 @@ export async function queuePayslipEmails(runId: string): Promise<void> {
 
 /** Uploads one payslip's PDF to its place in the bucket (replacing an earlier one). */
 export async function uploadPayslipPdf(path: string, pdf: Blob): Promise<void> {
-  const { error } = await supabase.storage.from(PAYSLIP_BUCKET).upload(path, pdf, { upsert: true, contentType: 'application/pdf' });
+  const { error } = await checkedUpload(PAYSLIP_BUCKET, path, pdf, { upsert: true, name: 'payslip.pdf' });
   if (error) throw error;
 }
 

@@ -1,5 +1,6 @@
 import { supabase } from '../../../lib/supabase';
 import { currentUserAndTenant, randomFileName } from '../../../lib/privateFiles';
+import { checkedUpload } from '../../../lib/uploadSafety';
 import { sendEmail } from '../../../services/email';
 import type { Candidate, CompanyUser, Interview, InterviewMode, InterviewStatus, ScorecardInput, Stage, StageMove } from './types';
 
@@ -224,9 +225,7 @@ export async function addTextTranscript(interviewId: string, title: string, body
 export async function uploadTranscriptFile(interviewId: string, file: File) {
   const { tenantId } = await currentUserAndTenant();
   const path = `${tenantId}/${interviewId}/${randomFileName(file.name)}`;
-  const { error: uploadError } = await supabase.storage
-    .from('interview-transcripts')
-    .upload(path, file, { contentType: file.type || undefined });
+  const { error: uploadError } = await checkedUpload('interview-transcripts', path, file);
   fail(uploadError);
   const { error } = await supabase
     .from('interview_transcripts')

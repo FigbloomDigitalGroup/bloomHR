@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
+import { checkedUpload } from './uploadSafety';
 
-const BUCKET = 'employeeavatar';
+const BUCKET = 'employeeavatar' as const;
 
 /**
  * Saves an employee's profile picture and returns its public address.
@@ -22,7 +23,7 @@ export async function uploadEmployeeAvatar(file: File, employeeNumber: string): 
   const extension = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
   const path = `${profile.tenant_id}/profile_images/${String(employeeNumber).replace(/[\\/]/g, '-')}.${extension}`;
 
-  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { upsert: true, cacheControl: '3600' });
+  const { error: uploadError } = await checkedUpload(BUCKET, path, file, { upsert: true, cacheControl: '3600' });
   if (uploadError) throw uploadError;
 
   const {
@@ -47,7 +48,7 @@ export async function uploadUserAvatar(file: File): Promise<string> {
   const extension = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
   const path = `${profile.tenant_id}/user_avatars/${user.id}.${extension}`;
 
-  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { upsert: true, cacheControl: '3600' });
+  const { error: uploadError } = await checkedUpload(BUCKET, path, file, { upsert: true, cacheControl: '3600' });
   if (uploadError) throw uploadError;
 
   const {

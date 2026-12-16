@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { scanHoldMessage } from './uploadSafety';
 
 // Files in private storage buckets (staff documents, expense receipts, CVs). They have no public address: each view
 // asks storage for a short-lived signed link, which it only gives to someone the bucket's policies allow (see
@@ -46,8 +47,13 @@ export function storagePathFrom(bucket: PrivateBucket, stored: string): string {
 
 /** A short-lived link to view or download the file. */
 export async function signedFileUrl(bucket: PrivateBucket, stored: string, seconds = SIGNED_LINK_SECONDS): Promise<string> {
-  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(storagePathFrom(bucket, stored), seconds);
-  if (error || !data?.signedUrl) throw new Error('You cannot open this file, or it no longer exists');
+  const path = storagePathFrom(bucket, stored);
+  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, seconds);
+  if (error || !data?.signedUrl) {
+    // new files open only once their virus scan is done (uploadSafety.ts)
+    const held = await scanHoldMessage(bucket, path).catch(() => null);
+    throw new Error(held ?? 'You cannot open this file, or it no longer exists');
+  }
   return data.signedUrl;
 }
 

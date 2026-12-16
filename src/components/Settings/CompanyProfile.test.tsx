@@ -115,7 +115,15 @@ describe('Company profile page', () => {
   it('turns away a logo that is not an image', async () => {
     renderPage();
     fireEvent.change(await screen.findByLabelText('Logo file'), { target: { files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })] } });
-    expect(screen.getByText(/Use a PNG, JPG, SVG or WebP image/)).toBeTruthy();
+    expect(screen.getByText(/Use a PNG, JPG or WebP image/)).toBeTruthy();
+  });
+
+  it('turns away an SVG logo, which could carry a script', async () => {
+    renderPage();
+    const input = await screen.findByLabelText('Logo file');
+    expect(input.getAttribute('accept')).not.toContain('svg');
+    fireEvent.change(input, { target: { files: [new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' })] } });
+    expect(screen.getByText(/Use a PNG, JPG or WebP image/)).toBeTruthy();
   });
 
   it('uploads an offer letter header and footer with previews, and saves their URLs', async () => {

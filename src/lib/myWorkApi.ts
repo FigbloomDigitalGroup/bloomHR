@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, randomFileName } from './privateFiles';
+import { checkedUpload } from './uploadSafety';
 import type { MyEarnings, MyEntry, MyJob, MyWorkProfile } from './myWork';
 import type { MyPayouts } from './piecePayouts';
 
@@ -67,7 +68,7 @@ export async function completeMyJob(jobId: string, note: string, file?: File | n
     if (file.size > MAX_JOB_FILE_BYTES) throw new Error('Files can be up to 10 MB');
     const { tenantId } = await currentUserAndTenant();
     path = `${tenantId}/${jobId}/${randomFileName(file.name)}`;
-    const { error: upErr } = await supabase.storage.from(WORK_FILES_BUCKET).upload(path, file, { contentType: file.type || undefined });
+    const { error: upErr } = await checkedUpload(WORK_FILES_BUCKET, path, file);
     if (upErr) throw new Error(upErr.message || 'Could not upload the file');
   }
   const { error } = await supabase.rpc('complete_my_job', {
