@@ -5,6 +5,7 @@ import { Button, Card, EmptyState, StatusPill } from '../../UI';
 import { formatKsh, longDate } from '../../../lib/casualPay';
 import { completeMyJob, loadMyJobs, MAX_JOB_FILE_BYTES } from '../../../lib/myWorkApi';
 import { openPrivateFile } from '../../../lib/privateFiles';
+import { acceptFor } from '../../../lib/uploadSafety';
 import { JOB_STATUS_LABEL, type JobStatus } from '../../../lib/pieceRate';
 import { jobDue, type MyJob } from '../../../lib/myWork';
 import { LoaderBlock } from '../../UI/FigbloomLoader';
@@ -126,7 +127,7 @@ export default function MyJobs({ employeeNumber, today, onChanged }: Props) {
                   </label>
                   <label className="block text-[12px] text-ink">
                     Photo or document (optional, up to 10 MB)
-                    <input aria-label="Photo or document" type="file" accept="image/*,application/pdf" className="mt-1 block w-full text-[12px]"
+                    <input aria-label="Photo or document" type="file" accept={acceptFor('work-files')} className="mt-1 block w-full text-[12px]"
                       onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
                   </label>
                   <div className="flex gap-2">

@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile, randomFileName } from './privateFiles';
 import { parseDay } from './contract';
+import { checkedUpload } from './uploadSafety';
 import type { StatusTone } from '../components/UI';
 
 /**
@@ -169,7 +170,7 @@ export async function listMyContracts(): Promise<SigningContract[]> {
 }
 
 async function upload(path: string, file: File) {
-  const { error } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: contentTypeFor(file.name) ?? undefined, upsert: false });
+  const { error } = await checkedUpload(BUCKET, path, file, { upsert: false });
   if (error) fail(error, 'Could not upload the file.');
 }
 const removeQuietly = async (paths: string[]) => {

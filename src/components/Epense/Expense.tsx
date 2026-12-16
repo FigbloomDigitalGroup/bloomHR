@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { currentUserAndTenant, openPrivateFile, randomFileName } from '../../lib/privateFiles';
+import { acceptFor, checkedUpload, UploadRefused } from '../../lib/uploadSafety';
 import EmployeePicker from '../UI/EmployeePicker';
 import ModuleGate from '../ProtectedRoutes/ModuleGate';
 import { PageHeader, Card, Button, StatusPill, EmptyState, SearchInput } from '../UI';
@@ -669,9 +670,7 @@ const ExpenseModule: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
         const { tenantId } = await currentUserAndTenant();
         const filePath = `${tenantId}/receipts/${randomFileName(newExpense.receiptFile.name)}`;
 
-        const { error: uploadError } = await supabase.storage
-          .from('expense-receipts')
-          .upload(filePath, newExpense.receiptFile);
+        const { error: uploadError } = await checkedUpload('expense-receipts', filePath, newExpense.receiptFile);
 
         if (uploadError) {
           throw uploadError;
@@ -753,7 +752,7 @@ const ExpenseModule: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
       toast.success('Expense submitted successfully!');
     } catch (error) {
       console.error('Error adding expense:', error);
-      toast.error('Error adding expense. Please try again.');
+      toast.error(error instanceof UploadRefused ? error.message : 'Error adding expense. Please try again.');
     } finally {
       setUploading(false);
     }
@@ -845,9 +844,7 @@ const ExpenseModule: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
       const { tenantId } = await currentUserAndTenant();
       const filePath = `${tenantId}/receipts/${randomFileName(receiptFile.name)}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from('expense-receipts')
-        .upload(filePath, receiptFile);
+      const { error: uploadError } = await checkedUpload('expense-receipts', filePath, receiptFile);
 
       if (uploadError) {
         throw uploadError;
@@ -875,7 +872,7 @@ const ExpenseModule: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
       toast.success('Receipt uploaded successfully!');
     } catch (error) {
       console.error('Error uploading receipt:', error);
-      toast.error('Error uploading receipt. Please try again.');
+      toast.error(error instanceof UploadRefused ? error.message : 'Error uploading receipt. Please try again.');
     } finally {
       setUploading(false);
     }
@@ -1417,7 +1414,7 @@ const ExpenseModule: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
                       <input
                         type="file"
                         onChange={handleFileUpload}
-                        accept="image/*,.pdf,.doc,.docx"
+                        accept={acceptFor('expense-receipts')}
                         className="hidden"
                       />
                     </label>
@@ -1587,7 +1584,7 @@ const ExpenseModule: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
                     <input
                       type="file"
                       onChange={handleReceiptFileUpload}
-                      accept="image/*,.pdf,.doc,.docx"
+                      accept={acceptFor('expense-receipts')}
                       className="hidden"
                     />
                   </label>

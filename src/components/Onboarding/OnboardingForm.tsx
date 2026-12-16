@@ -23,6 +23,7 @@ import {
 import { IDENTITY_TYPES, RESIDENCY_OPTIONS, fieldProblem, needsShaNumber, taxNumberLabel, taxNumberPlaceholder } from '../../lib/onboardingValidation';
 import type { EmployeeRecord } from '../../lib/profileCompleteness';
 import { uploadEmployeeAvatar } from '../../lib/avatarStorage';
+import { acceptFor } from '../../lib/uploadSafety';
 import { supabase } from '../../lib/supabase';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import { useAutosave } from '../../hooks/useAutosave';
@@ -323,7 +324,7 @@ export default function OnboardingForm() {
           <label className="inline-flex items-center gap-2 text-sm text-brand cursor-pointer">
             {busy === 'photo' ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
             {photo ? 'Change your photo' : 'Upload a recent photo'}
-            <input type="file" accept="image/*" className="hidden" disabled={busy !== null}
+            <input type="file" accept={acceptFor('employeeavatar')} className="hidden" disabled={busy !== null}
               onChange={(e) => void onPhoto(e.target.files?.[0])} />
           </label>
         </section>

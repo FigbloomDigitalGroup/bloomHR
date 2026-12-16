@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, randomFileName } from './privateFiles';
+import { checkedUpload } from './uploadSafety';
 import { deductionsForPeriod, type DeductionType, type EmployeeDeduction } from './voluntaryDeductions';
 import { finalDuesLines, leaveDaysOutstanding, periodOf, type FinalDuesInput, type FinalDuesLine } from './finalDues';
 
@@ -430,7 +431,7 @@ export async function submitResignation(employeeNumber: string, form: { lastWork
   if (form.letter) {
     const { userId, tenantId } = await currentUserAndTenant();
     letterPath = `${tenantId}/${userId}/resignation_${randomFileName(form.letter.name)}`;
-    const { error } = await supabase.storage.from('documents').upload(letterPath, form.letter, { upsert: false });
+    const { error } = await checkedUpload('documents', letterPath, form.letter, { upsert: false });
     if (error) fail(error, 'Could not upload your letter.');
   }
   await startExit({

@@ -159,6 +159,8 @@ describe('the payslip-pdfs bucket', () => {
   });
 
   it('the employee reads their own PDF only; payroll reads the company folder; others nothing', async () => {
+    // a new file opens to others once its virus scan passes (20261216100000_upload_safety.sql): as the scan worker would
+    await db.exec(`update file_scans set status = 'clean' where bucket_id = 'payslip-pdfs'`);
     const names = (user: string) => read<{ name: string }>(user, `select name from storage.objects where bucket_id = 'payslip-pdfs'`);
     expect(await names(STAFF)).toEqual([{ name: FILE('E1') }]);
     expect(await names(STAFF2)).toEqual([]);

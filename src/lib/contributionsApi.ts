@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile, randomFileName } from './privateFiles';
 import type { Contribution, ContributionForm } from './contributions';
+import { checkedUpload } from './uploadSafety';
 
 // Staff contributions in the database (migration 20261019000000_contributions_nita.sql): the employee asks, payroll
 // approves or declines, either stops. Every change goes through a database function that checks who may do it.
@@ -25,7 +26,7 @@ export async function uploadContributionDocument(file: File): Promise<string> {
   if (file.size > 10 * 1024 * 1024) throw new Error('The document is over 10 MB.');
   const { userId, tenantId } = await currentUserAndTenant();
   const path = `${tenantId}/${userId}/contribution_${randomFileName(file.name)}`;
-  const { error } = await supabase.storage.from('documents').upload(path, file, { contentType: file.type || undefined, upsert: false });
+  const { error } = await checkedUpload('documents', path, file, { upsert: false });
   if (error) fail(error, 'The document was not uploaded.');
   return path;
 }

@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile } from './privateFiles';
 import { fileProblem } from './employeeDocuments';
+import { checkedUpload } from './uploadSafety';
 
 // Health records (20261012500000): voluntary, with consent. The employee adds medical conditions and disability /
 // accommodation needs with supporting documents; HR and administrators read them through health_records_for, which
@@ -105,7 +106,7 @@ export async function uploadHealthFile(recordId: string, file: File): Promise<vo
   const { userId, tenantId } = await currentUserAndTenant();
   const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
   const path = `${tenantId}/${userId}/health/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const stored = await supabase.storage.from('documents').upload(path, file, { contentType: file.type || undefined, upsert: false });
+  const stored = await checkedUpload('documents', path, file, { upsert: false });
   if (stored.error) fail(stored.error, 'The document was not uploaded.');
   const { error } = await supabase.from('employee_health_files').insert({
     record_id: recordId, file_path: path, file_name: file.name, content_type: file.type || null, size_bytes: file.size,

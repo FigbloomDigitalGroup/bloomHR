@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant } from './privateFiles';
+import { checkedUpload } from './uploadSafety';
 
 // Each person's drawn signature (migration 20261026000000): a PNG in the private "signatures" bucket under
 // <company>/<login>/, and one user_signatures row pointing at it. Only its owner reads it; the letters they send carry
@@ -34,7 +35,7 @@ export async function loadMySignature(): Promise<string | null> {
 export async function saveMySignature(png: Blob): Promise<string> {
   const { userId, tenantId } = await currentUserAndTenant();
   const path = `${tenantId}/${userId}/signature-${crypto.randomUUID()}.png`;
-  const { error: uploadError } = await supabase.storage.from('signatures').upload(path, png, { contentType: 'image/png', upsert: false });
+  const { error: uploadError } = await checkedUpload('signatures', path, png, { upsert: false, name: 'signature.png' });
   if (uploadError) fail(uploadError, 'Your signature was not saved.');
 
   const { data: old } = await supabase.from('user_signatures').select('path').maybeSingle();

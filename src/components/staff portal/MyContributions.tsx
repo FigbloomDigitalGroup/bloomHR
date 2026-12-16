@@ -163,7 +163,7 @@ export default function MyContributions() {
               </div>
               <div className="md:col-span-2">
                 <label htmlFor="contribution-document" className={label}>Supporting document (optional: policy, statement, membership form)</label>
-                <input id="contribution-document" type="file" accept=".pdf,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs" />
+                <input id="contribution-document" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs" />
               </div>
             </div>
             {kind && (

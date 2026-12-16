@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile, randomFileName } from './privateFiles';
 import { fileProblem } from './employeeDocuments';
+import { checkedUpload } from './uploadSafety';
 
 // Documents with leave (FIG-876): a leave type can ask for one with the application (a doctor's report) and/or one
 // after the leave starts (a birth notification). Files go in the private leave-documents bucket under
@@ -106,7 +107,7 @@ export async function uploadLeaveDocument(file: File): Promise<{ path: string; n
   if (problem) throw new Error(problem);
   const { userId, tenantId } = await currentUserAndTenant();
   const path = `${tenantId}/${userId}/${randomFileName(file.name)}`;
-  const { error } = await supabase.storage.from(LEAVE_DOCUMENTS_BUCKET).upload(path, file, { contentType: file.type || undefined, upsert: false });
+  const { error } = await checkedUpload(LEAVE_DOCUMENTS_BUCKET, path, file, { upsert: false });
   if (error) throw new Error('The document was not uploaded. Please try again.');
   return { path, name: file.name };
 }

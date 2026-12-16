@@ -5,6 +5,7 @@ import {
   Loader, RefreshCw, Save
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { checkedUpload, extensionOf, UploadRefused, type UploadBucket } from '../../lib/uploadSafety';
 import { fetchAllResult } from '../../lib/fetchAll';
 import { smsSegments } from '../../lib/smsSegments';
 import { getSmsBalance, sendSingleSms, SmsNotConnectedError, SMS_NOT_CONNECTED_MESSAGE } from '../../lib/smsApi';
@@ -358,14 +359,11 @@ export const SMSService = {
   },
 
   // Upload file and get URL
-  async uploadFile(file: File, bucket: string): Promise<string | null> {
+  async uploadFile(file: File, bucket: UploadBucket): Promise<string | null> {
     try {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${Math.random().toString(36).substring(2)}.${fileExt}`;
+      const fileName = `${crypto.randomUUID()}.${extensionOf(file.name)}`;
 
-      const { error } = await supabase.storage
-        .from(bucket)
-        .upload(fileName, file);
+      const { error } = await checkedUpload(bucket, fileName, file);
 
       if (error) throw error;
 
@@ -376,7 +374,7 @@ export const SMSService = {
       return data.publicUrl;
     } catch (error) {
       console.error('Error uploading file:', error);
-      toast.error('Failed to upload file');
+      toast.error(error instanceof UploadRefused ? error.message : 'Failed to upload file');
       return null;
     }
   }

@@ -39,7 +39,7 @@ beforeEach(() => {
 describe('uploadEmployeeAvatar', () => {
   it('saves into the company’s own folder, named after the employee, and replaces what was there', async () => {
     const url = await uploadEmployeeAvatar(file('me.PNG'), 'EMP-001');
-    expect(mocks.upload).toHaveBeenCalledWith('employeeavatar', 'tenant-1/profile_images/EMP-001.png', expect.any(File), { upsert: true, cacheControl: '3600' });
+    expect(mocks.upload).toHaveBeenCalledWith('employeeavatar', 'tenant-1/profile_images/EMP-001.png', expect.any(File), { upsert: true, cacheControl: '3600', contentType: 'image/png' });
     expect(url).toMatch(/^https:\/\/files\.example\/employeeavatar\/tenant-1\/profile_images\/EMP-001\.png\?v=\d+$/);
   });
 
@@ -48,9 +48,10 @@ describe('uploadEmployeeAvatar', () => {
     expect(mocks.upload.mock.calls[0][1]).toBe('tenant-1/profile_images/A-B.jpg');
   });
 
-  it('falls back to png for a file with no usable extension', async () => {
-    await uploadEmployeeAvatar(file('photo'), 'EMP-002');
-    expect(String(mocks.upload.mock.calls[0][1])).toMatch(/\.(png|photo)$/);
+  it('refuses a file with no picture extension, before sending anything', async () => {
+    await expect(uploadEmployeeAvatar(file('photo'), 'EMP-002')).rejects.toThrow(/JPG, PNG or WEBP/);
+    await expect(uploadEmployeeAvatar(file('me.svg'), 'EMP-002')).rejects.toThrow(/can't be uploaded here/);
+    expect(mocks.upload).not.toHaveBeenCalled();
   });
 
   it('refuses when nobody is signed in or the company cannot be found', async () => {

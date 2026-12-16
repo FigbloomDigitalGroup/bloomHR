@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile } from './privateFiles';
+import { checkedUpload } from './uploadSafety';
 
 // Onboarding documents and referees (20261012400000). The employee uploads their own files into their folder of the
 // private "documents" bucket and lists their referees; HR sees them, accepts or rejects each file (a rejection says
@@ -213,7 +214,7 @@ export async function uploadMyDocument(
   const { userId, tenantId } = await currentUserAndTenant();
   const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
   const path = `${tenantId}/${userId}/onboarding/${code}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const stored = await supabase.storage.from('documents').upload(path, file, { contentType: file.type || undefined, upsert: false });
+  const stored = await checkedUpload('documents', path, file, { upsert: false });
   if (stored.error) fail(stored.error, 'The file was not uploaded.');
   const { error } = await supabase.from('employee_documents').insert({
     employee_id: employeeId, code, file_path: path, file_name: file.name, content_type: file.type || null, size_bytes: file.size,
