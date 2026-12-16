@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { checkedUpload, extensionOf } from './uploadSafety';
 
 // The company profile (migration 20261015100000): one row per company, read by everyone in it, changed by ADMIN and
 // people with Settings. Saving it also updates company_logo (name, logo, tagline), which payslips still read.
@@ -213,21 +214,21 @@ export async function loadCompanyIdentity(): Promise<CompanyIdentity | null> {
   return (old.data as CompanyIdentity | null) ?? null;
 }
 
-export const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/svg+xml', 'image/webp'];
+// No SVG: an SVG can carry scripts, and logos are served from a public link (uploadSafety.ts)
+export const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
 /** What is wrong with a logo file, or null. */
 export function logoFileError(file: File): string | null {
-  if (!LOGO_TYPES.includes(file.type)) return 'Use a PNG, JPG, SVG or WebP image';
+  if (!['png', 'jpg', 'jpeg', 'webp'].includes(extensionOf(file.name))) return 'Use a PNG, JPG or WebP image';
   if (file.size > LOGO_MAX_BYTES) return 'Use an image of 2 MB or less';
   return null;
 }
 
 /** Uploads an image to the company-logo bucket (as the top bar did) and returns its public URL. */
 async function uploadCompanyImage(file: File, failure: string): Promise<string> {
-  const ext = (file.name.split('.').pop() || 'png').toLowerCase();
-  const path = `${crypto.randomUUID()}.${ext}`;
-  const { error } = await supabase.storage.from('company-logo').upload(path, file);
+  const path = `${crypto.randomUUID()}.${extensionOf(file.name)}`;
+  const { error } = await checkedUpload('company-logo', path, file);
   if (error) fail(error, failure);
   return supabase.storage.from('company-logo').getPublicUrl(path).data.publicUrl;
 }
@@ -241,7 +242,7 @@ export const LETTERHEAD_MAX_BYTES = 2 * 1024 * 1024;
 
 /** What is wrong with a letterhead image file, or null. */
 export function letterheadFileError(file: File): string | null {
-  if (!LETTERHEAD_TYPES.includes(file.type)) return 'Use a PNG or JPG image';
+  if (!['png', 'jpg', 'jpeg'].includes(extensionOf(file.name))) return 'Use a PNG or JPG image';
   if (file.size > LETTERHEAD_MAX_BYTES) return 'Use an image of 2 MB or less';
   return null;
 }

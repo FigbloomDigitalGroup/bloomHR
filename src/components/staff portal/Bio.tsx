@@ -9,6 +9,7 @@ import { canEditEmployeeField } from '../../lib/employeeFieldAccess';
 import { usePermissions } from '../../hooks/usePermissions';
 import { NOT_SAVED_NOT_LINKED, requireUpdatedRows } from '../../lib/requireUpdated';
 import { uploadEmployeeAvatar } from '../../lib/avatarStorage';
+import { acceptFor, uploadProblem } from '../../lib/uploadSafety';
 import { Database } from '../../types/supabase';
 import GlowButton from '../UI/GlowButton';
 import StatusPill from '../UI/StatusPill';
@@ -317,8 +318,9 @@ const EmployeeBioPage = () => {
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
-      if (file.size > 5 * 1024 * 1024) {
-        setErrors(prev => ({ ...prev, profileImage: 'File size exceeds 5MB limit' }));
+      const problem = uploadProblem('employeeavatar', file);
+      if (problem) {
+        setErrors(prev => ({ ...prev, profileImage: problem }));
         return;
       }
       setProfileImage(file);
@@ -771,7 +773,7 @@ const EmployeeBioPage = () => {
                           ref={fileInputRef}
                           type="file"
                           className="hidden"
-                          accept="image/*"
+                          accept={acceptFor('employeeavatar')}
                           onChange={handleImageUpload}
                         />
                       </>
@@ -910,7 +912,7 @@ const EmployeeBioPage = () => {
                           ref={fileInputRef}
                           type="file"
                           className="hidden"
-                          accept="image/*"
+                          accept={acceptFor('employeeavatar')}
                           onChange={handleImageUpload}
                         />
                       </div>

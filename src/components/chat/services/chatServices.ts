@@ -7,6 +7,7 @@ import { chatDisplayName, directMessageId, initialsOf, isDirectMessageId, isLoca
 import { toUnreadCounts, type UnreadCounts } from '../lib/unread';
 import { attachmentProblem, CHAT_ATTACHMENTS_BUCKET, MAX_ATTACHMENTS_PER_MESSAGE, toAttachments } from '../lib/attachments';
 import { currentUserAndTenant, randomFileName } from '../../../lib/privateFiles';
+import { checkedUpload } from '../../../lib/uploadSafety';
 
 /** How many of a channel's latest messages the chat loads. */
 const CHANNEL_HISTORY_LIMIT = 500;
@@ -714,7 +715,7 @@ class ChatService {
     try {
       for (const file of files) {
         const path = `${folder}/${randomFileName(file.name)}`;
-        const { error } = await supabase.storage.from(CHAT_ATTACHMENTS_BUCKET).upload(path, file, { contentType: file.type });
+        const { error } = await checkedUpload(CHAT_ATTACHMENTS_BUCKET, path, file);
         if (error) throw new Error(`${file.name} could not be uploaded: ${error.message}`);
         uploaded.push({ path, name: file.name.slice(0, 200), type: file.type, size: file.size });
       }

@@ -13,6 +13,7 @@ import {
   setTaskLabels, taskConcernsMe, updateTask, uploadAttachment, type TaskChange,
 } from '../../lib/tasksApi';
 import { confirmDialog } from '../../lib/confirmDialog';
+import { acceptFor } from '../../lib/uploadSafety';
 import MentionInput, { type MentionPerson } from './MentionInput';
 import { LabelChip, PersonBadge, StatusIcon, fieldClass, labelClass } from './TaskBits';
 
@@ -458,6 +459,7 @@ export default function TaskDetail(props: TaskDetailProps) {
                 <Paperclip size={11} /> {uploading ? 'Uploading...' : 'Attach a file'}
                 <input
                   type="file"
+                  accept={acceptFor('task-attachments')}
                   className="sr-only"
                   disabled={uploading}
                   onChange={async (e) => {

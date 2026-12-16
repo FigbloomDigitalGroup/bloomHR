@@ -21,6 +21,7 @@ import {
   HEX_PATTERN,
   INDUSTRIES,
   LETTERHEAD_TYPES,
+  LOGO_TYPES,
   MONTHS,
   WEEK_DAYS,
   loadCompanyAdmin,
@@ -313,7 +314,7 @@ export default function CompanyProfilePage() {
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                accept={LOGO_TYPES.join(',')}
                 className="hidden"
                 aria-label="Logo file"
                 onChange={(e) => pickLogo(e.target.files?.[0])}

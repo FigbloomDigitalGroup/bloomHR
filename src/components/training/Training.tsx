@@ -11,6 +11,7 @@ import {
   BookOpen
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { acceptFor, checkedUpload, extensionOf, uploadProblem, UploadRefused } from '../../lib/uploadSafety';
 
 // Types
 type ContentCategory = 'introduction' | 'product' | 'safety' | 'compliance' | 'soft-skills';
@@ -112,14 +113,14 @@ const AdminVideoUpload = () => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       
-      // Validate video file (under 500MB and MP4/WebM)
-      if (file.size > 500 * 1024 * 1024) {
-        toast.error('Video file must be less than 500MB');
+      // MP4 or WebM, within the bucket's rules (uploadSafety.ts)
+      if (!['mp4', 'webm'].includes(extensionOf(file.name))) {
+        toast.error('Only MP4 and WebM videos are supported');
         return;
       }
-      
-      if (!['video/mp4', 'video/webm'].includes(file.type)) {
-        toast.error('Only MP4 and WebM videos are supported');
+      const problem = uploadProblem('training-videos', file);
+      if (problem) {
+        toast.error(problem);
         return;
       }
 
@@ -139,22 +140,10 @@ const AdminVideoUpload = () => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       
-      // Validate document file (under 50MB and supported types)
-      if (file.size > 50 * 1024 * 1024) {
-        toast.error('Document file must be less than 50MB');
-        return;
-      }
-      
-      const supportedTypes = [
-        'application/pdf',
-        'application/vnd.ms-powerpoint',
-        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        'application/msword',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      ];
-      
-      if (!supportedTypes.includes(file.type)) {
-        toast.error('Only PDF, PPT, PPTX, DOC, and DOCX files are supported');
+      // PDF, Word or PowerPoint, up to 50 MB (the bucket's rules, uploadSafety.ts)
+      const problem = uploadProblem('training-documents', file);
+      if (problem) {
+        toast.error(problem);
         return;
       }
 
@@ -194,7 +183,7 @@ const AdminVideoUpload = () => {
         return;
       }
       
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      if (!['jpg', 'jpeg', 'png', 'webp'].includes(extensionOf(file.name))) {
         toast.error('Only JPG, PNG, and WebP images are supported');
         return;
       }
@@ -276,35 +265,29 @@ const AdminVideoUpload = () => {
       
       if (contentType === 'video') {
         // Video upload logic
-        const videoExt = videoFile!.name.split('.').pop();
+        const videoExt = extensionOf(videoFile!.name);
         const videoPath = `${videoFormData.category}/${contentId}.${videoExt}`;
-        
+
         let thumbnailPath = '';
         if (thumbnailFile) {
-          const thumbExt = thumbnailFile.name.split('.').pop();
+          const thumbExt = extensionOf(thumbnailFile.name);
           thumbnailPath = `thumbnails/${contentId}.${thumbExt}`;
         }
 
         // Upload video file
-        const { error: videoError } = await supabase.storage
-          .from('training-videos')
-          .upload(videoPath, videoFile!, {
-            cacheControl: '3600',
-            upsert: false,
-            contentType: videoFile!.type
-          });
+        const { error: videoError } = await checkedUpload('training-videos', videoPath, videoFile!, {
+          cacheControl: '3600',
+          upsert: false,
+        });
 
         if (videoError) throw videoError;
 
         // Upload thumbnail if provided
         if (thumbnailFile) {
-          const { error: thumbError } = await supabase.storage
-            .from('training-videos')
-            .upload(thumbnailPath, thumbnailFile, {
-              cacheControl: '3600',
-              upsert: false,
-              contentType: thumbnailFile.type
-            });
+          const { error: thumbError } = await checkedUpload('training-videos', thumbnailPath, thumbnailFile, {
+            cacheControl: '3600',
+            upsert: false,
+          });
 
           if (thumbError) throw thumbError;
         }
@@ -341,17 +324,14 @@ const AdminVideoUpload = () => {
 
       } else {
         // Document upload logic
-        const docExt = documentFile!.name.split('.').pop();
+        const docExt = extensionOf(documentFile!.name);
         const docPath = `documents/${contentId}.${docExt}`;
 
         // Upload document file
-        const { error: docError } = await supabase.storage
-          .from('training-documents')
-          .upload(docPath, documentFile!, {
-            cacheControl: '3600',
-            upsert: false,
-            contentType: documentFile!.type
-          });
+        const { error: docError } = await checkedUpload('training-documents', docPath, documentFile!, {
+          cacheControl: '3600',
+          upsert: false,
+        });
 
         if (docError) throw docError;
 
@@ -386,7 +366,7 @@ const AdminVideoUpload = () => {
 
     } catch (error) {
       console.error('Upload error:', error);
-      toast.error(`Failed to upload ${contentType}`);
+      toast.error(error instanceof UploadRefused ? error.message : `Failed to upload ${contentType}`);
     } finally {
       setIsUploading(false);
     }
@@ -642,7 +622,7 @@ const AdminVideoUpload = () => {
                             id="document-upload"
                             name="document-upload"
                             type="file"
-                            accept=".pdf,.ppt,.pptx,.doc,.docx"
+                            accept={acceptFor('training-documents')}
                             className="sr-only"
                             onChange={handleDocumentChange}
                           />

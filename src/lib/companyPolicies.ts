@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { currentUserAndTenant, openPrivateFile } from './privateFiles';
 import { fileProblem } from './employeeDocuments';
+import { checkedUpload } from './uploadSafety';
 
 // Company agreements and policies (20261012600000). HR publishes each policy's wording (text and/or a file); every
 // published version is fixed, and a change is a new version. Employees accept each with its own checkbox, which is
@@ -85,7 +86,7 @@ async function uploadPolicyFile(file: File): Promise<{ file_path: string; file_n
   const { userId, tenantId } = await currentUserAndTenant();
   const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
   const path = `${tenantId}/${userId}/policies/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error } = await supabase.storage.from('documents').upload(path, file, { contentType: file.type || undefined, upsert: false });
+  const { error } = await checkedUpload('documents', path, file, { upsert: false });
   if (error) fail(error, 'The file was not uploaded.');
   return { file_path: path, file_name: file.name };
 }

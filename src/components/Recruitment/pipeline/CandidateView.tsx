@@ -1,4 +1,5 @@
 import { ReactNode, useState } from 'react';
+import { acceptFor } from '../../../lib/uploadSafety';
 import { CalendarClock, CheckCircle2, FileText, Link2, MapPin, Paperclip, Upload, Video } from 'lucide-react';
 import { Button, Card, EmptyState, StatusPill } from '../../UI';
 import ScorecardForm from './ScorecardForm';
@@ -147,7 +148,7 @@ function TranscriptAdder({ interview, actions }: { interview: Interview; actions
           <input
             aria-label="Transcript file"
             type="file"
-            accept=".pdf,.doc,.docx,.txt,.vtt,.srt,audio/*"
+            accept={acceptFor('interview-transcripts')}
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             className="text-[12.5px]"
           />
