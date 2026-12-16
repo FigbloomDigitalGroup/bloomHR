@@ -225,6 +225,33 @@ adds `property` to `platform_sources()` and gives it its own words; everything e
 Switching on: apply the migration first, then merge; set `PLATFORM_PROPERTY_CLIENT_ID` (HR's Vercel production and the
 HR staging settings). The platform needs the `property` subscriptions (ERP/PROPERTY_HR_CONTRACT.md section 1).
 
+## Figbloom Ministry (ERP/MINISTRY_HR_CONTRACT.md, decided 2026-12-16)
+
+Product id `ministry` (migration `20261216100000_platform_ministry_hr.sql`, which adds `ministry` to
+`platform_sources()`):
+
+- **Staff:** `ministry.staff.created|updated` (`{schema_version, person_id (uuid), kind missionary|farm_worker, version,
+  full_name, job_title, country_iso2, start_date, sign_in_subject, email null, phone null, ministry_url}`) for
+  missionaries and dairy farm workers that a Ministry programme manager or director ticked "Managed in Figbloom HR".
+  They become **draft** employees (payroll ignores drafts until HR approves them), mapped in `external_people` with
+  source `ministry`. One event is the whole record; `version` is Ministry's row version and an event whose version is
+  not higher than `external_people.source_version` is `stale` (nothing changes). Without `job_title`: *Missionary* /
+  *Farm worker*. `country_iso2` null (a sensitive country) leaves the country blank (`country_shared` false): HR
+  enters it by hand. The start date is set only on create. `sign_in_subject` links the person's HR login when that
+  Figbloom sub already has one (never by email). Email and phone are never taken from Ministry.
+- **No `ministry.staff.left`:** leaving is recorded in HR (HR's exit), which sends `hr.employee.left` back.
+- **Sent back:** `hr.employee.linked {external_id, employee_number, source}` once a person has an employee (new),
+  `hr.employee.left` and `hr.leave.*` with `data.source` `ministry` (Ministry keeps only the leave dates).
+- **Backfill hint:** a backfilled person with `existing_employee_number` waits in `external_link_requests` until an
+  HR administrator confirms (`ministry_link_decide(external_id, true)`: linked to that employee) or refuses (`false`:
+  a new draft). Never matched automatically.
+- **Read-only in HR:** name, job title and (when shared) country of someone from Ministry are refused for signed-in
+  users (`employees_ministry_fields_guard`); the employee form shows "From Ministry" and greys those fields.
+- **Leave chain:** the default (Leave Approver, then Company admin).
+
+Switching on: apply the migration (staging, then production) first, then merge. No new HR setting. The platform needs
+migration 0026 (the `ministry` subscriptions); Ministry needs `MIN_HR_EVENTS_ENABLED`.
+
 ## The ERP portal, stage 1 (ERP/PORTAL_CONTRACT.md 4.2, 5 and 11.3)
 
 Three parts, each off until its setting is on, so merging changes nothing. Every switch is read the same way
