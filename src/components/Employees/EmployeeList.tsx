@@ -33,6 +33,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { EMPLOYEE_VIEW_LABELS, employmentState, inEmployeeView, localToday, type EmployeeView } from '../../lib/employeeStatus';
 
 import ModuleGate from '../ProtectedRoutes/ModuleGate';
+import MinistryLinkRequests from './MinistryLinkRequests';
 import { useBranches } from '../../hooks/useBranches';
 import { branchOf } from '../../lib/branches';
 import { LoaderBlock } from '../UI/FigbloomLoader';
@@ -378,6 +379,9 @@ const EmployeeList: React.FC<TownProps> = ({ selectedTown, onTownChange }) => {
           </>
         }
       />
+      <ModuleGate anyOf={['hr-admin']}>
+        <MinistryLinkRequests />
+      </ModuleGate>
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 mb-[18px] relative z-20">
