@@ -166,6 +166,9 @@ const EditEmployeePage = () => {
   const [statutoryDeductions, setStatutoryDeductions] = useState<StatutoryDeduction[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isEditMode, setIsEditMode] = useState(false);
+  // someone from Figbloom Ministry (ERP/MINISTRY_HR_CONTRACT.md 3): their name, job title and (when Ministry shared it)
+  // country are Ministry's, read-only here; the database refuses changes too (employees_ministry_fields_guard)
+  const [fromMinistry, setFromMinistry] = useState<{ countryShared: boolean } | null>(null);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -182,6 +185,14 @@ const EditEmployeePage = () => {
 
         if (empError) throw empError;
         if (!empData) throw new Error('Employee not found');
+
+        const { data: link } = await supabase
+          .from('external_people')
+          .select('source, country_shared')
+          .eq('employee_number', id)
+          .eq('source', 'ministry')
+          .maybeSingle();
+        setFromMinistry(link ? { countryShared: link.country_shared === true } : null);
 
         // Fetch dropdown options
         const values = await loadEmployeeFieldValues('employees');
@@ -895,6 +906,13 @@ const EditEmployeePage = () => {
                     title="Personal Information"
                     icon={User}
                   />
+                  {fromMinistry && (
+                    <p className="mt-2 text-xs text-gray-600" data-testid="from-ministry">
+                      From Ministry: the name, job title{fromMinistry.countryShared ? ' and country' : ''} are managed in
+                      Figbloom Ministry and can't be changed here.
+                      {!fromMinistry.countryShared && ' Country: not shared by Ministry, enter it here.'}
+                    </p>
+                  )}
                   <div className="grid grid-cols-1 gap-6 mt-4">
                     <FormField
                       label="First Name"
@@ -903,14 +921,14 @@ const EditEmployeePage = () => {
                       onChange={handleInputChange}
                       error={errors['First Name']}
                       required={isEditMode}
-                      disabled={!isEditMode}
+                      disabled={!isEditMode || !!fromMinistry}
                     />
                     <FormField
                       label="Middle Name"
                       name="Middle Name"
                       value={employee['Middle Name'] || ''}
                       onChange={handleInputChange}
-                      disabled={!isEditMode}
+                      disabled={!isEditMode || !!fromMinistry}
                     />
                     <FormField
                       label="Last Name"
@@ -919,7 +937,7 @@ const EditEmployeePage = () => {
                       onChange={handleInputChange}
                       error={errors['Last Name']}
                       required={isEditMode}
-                      disabled={!isEditMode}
+                      disabled={!isEditMode || !!fromMinistry}
                     />
                     <FormField
                       label="Date of Birth"
@@ -1009,7 +1027,7 @@ const EditEmployeePage = () => {
                       name="Country"
                       value={employee.Country || ''}
                       onChange={handleInputChange}
-                      disabled={!isEditMode}
+                      disabled={!isEditMode || !!fromMinistry?.countryShared}
                     />
                   </div>
                 </div>
@@ -1067,7 +1085,7 @@ const EditEmployeePage = () => {
                     value={employee['Job Title'] || ''}
                     onChange={handleInputChange}
                     options={activeTitleNames(jobTitles, employee['Job Title']) ?? dropdownOptions.jobTitles}
-                    disabled={!isEditMode}
+                    disabled={!isEditMode || !!fromMinistry}
                   />
                   {/* chosen under Salary Information when the company has job groups */}
                   <FormField
