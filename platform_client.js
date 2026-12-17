@@ -60,10 +60,12 @@ export const credentialRefused = (status, payload, text = "") =>
   status === 401 || (status === 403 && refusalKind(status, payload, text) === "credential");
 
 export class PlatformError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, details = undefined) {
     super(message);
     this.status = status;
     this.code = code;
+    // the platform's error.details, when it sent an object (for example which observations a batch refused)
+    if (details && typeof details === "object") this.details = details;
   }
 }
 
@@ -192,7 +194,7 @@ export function createPlatformClient({ clientIdEnv, clientSecretEnv, scope, tag,
       const e = payload?.error;
       const code = typeof e?.code === "string" && CODE_RE.test(e.code) ? e.code : "platform_error";
       const message = typeof e?.message === "string" && e.message.trim() ? e.message.trim().slice(0, 500) : "The Figbloom platform refused the request.";
-      throw new PlatformError(response.status, code, message);
+      throw new PlatformError(response.status, code, message, e?.details);
     }
     console.error(tag, method, path.split("?")[0], "answered", response.status);
     throw unavailable();
