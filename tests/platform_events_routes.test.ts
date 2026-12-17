@@ -67,6 +67,24 @@ const store = {
     db.people.set(key, { employee_number, fields: args });
     return { employee_number, created: true };
   },
+  ministry: [] as Row[],
+  upsertMinistryStaff: async (args: Row) => {
+    db.calls.push('upsertMinistryStaff');
+    if (!db.companies.has(String(args.platformTenantId))) throw new mod.EventError(425, 'no_hr_company', 'There is no HR company for this customer yet.');
+    (store.ministry as Row[]).push(args);
+    const key = `${args.platformTenantId}:ministry:${args.person}`;
+    const fields = args.fields as Row;
+    const found = db.people.get(key);
+    if (found) {
+      if (Number(fields.version) <= Number(found.fields.version)) return { employee_number: found.employee_number, outcome: 'stale' };
+      found.fields = fields;
+      return { employee_number: found.employee_number, outcome: 'updated' };
+    }
+    next += 1;
+    const employee_number = `MCL-${String(next).padStart(6, '0')}`;
+    db.people.set(key, { employee_number, fields });
+    return { employee_number, outcome: 'created' };
+  },
   staffLeft: async (args: Row) => {
     db.left.push(args);
     const p = db.people.get(`${args.platformTenantId}:${args.person}`);
@@ -475,6 +493,63 @@ describe('Figbloom Property (property.staff.*, ERP/PROPERTY_HR_CONTRACT.md)', ()
 
   it('before HR is switched on: 425', async () => {
     expect((await deliver(caretaker('property.staff.created'))).status).toBe(425);
+  });
+});
+
+describe('Figbloom Ministry (ministry.staff.*, ERP/MINISTRY_HR_CONTRACT.md)', () => {
+  const MISSIONARY = 'b2c3d4e5-0000-4000-8000-000000000001';
+  const person = (type: string, data: Row = {}) =>
+    event(type, {
+      schema_version: 1, person_id: MISSIONARY, kind: 'missionary', version: 1, full_name: 'Ruth Achieng Odhiambo',
+      job_title: null, country_iso2: 'TZ', start_date: '2025-02-01', sign_in_subject: 'sub-ruth', email: null, phone: null,
+      ministry_url: 'https://slm.ministry.figbloom.org/missionaries/x', ...data,
+    });
+  beforeEach(() => { (store.ministry as Row[]).length = 0; });
+
+  it('ministryToFields: name split, default job title, country by name, start date, sub, version', () => {
+    expect(mod.ministryToFields({ kind: 'missionary', version: 3, full_name: 'Ruth Achieng Odhiambo', country_iso2: 'tz', start_date: '2025-02-01', sign_in_subject: ' s ' }))
+      .toEqual({ first: 'Ruth', middle: 'Achieng', last: 'Odhiambo', job_title: 'Missionary', country: 'Tanzania', country_shared: true, start_date: '2025-02-01', sign_in_subject: 's', version: 3 });
+    expect(mod.ministryToFields({ kind: 'farm_worker', version: 1, full_name: 'Peter Kamau', country_iso2: null }))
+      .toMatchObject({ job_title: 'Farm worker', country: null, country_shared: false, start_date: null, sign_in_subject: null });
+  });
+
+  it('ministryToFields: never takes an email or phone, refuses bad data', () => {
+    const f = mod.ministryToFields({ kind: 'missionary', version: 1, full_name: 'A B', email: 'a@b.co', phone: '+254700000000' });
+    expect(f).not.toHaveProperty('email');
+    expect(f).not.toHaveProperty('phone');
+    for (const bad of [
+      { kind: 'disciple', version: 1, full_name: 'A' },
+      { kind: 'missionary', version: 1.5, full_name: 'A' },
+      { kind: 'missionary', version: 1, full_name: '' },
+      { kind: 'missionary', version: 1, full_name: 'A', start_date: '01/02/2025' },
+      { kind: 'missionary', version: 1, full_name: 'A', country_iso2: 'Kenya' },
+    ]) expect(() => mod.ministryToFields(bad)).toThrow();
+  });
+
+  it('created then updated, a stale version changes nothing, the country blank when Ministry withheld it', async () => {
+    await deliver(enabled());
+    expect((await deliver(person('ministry.staff.created'))).json.result).toBe('created MCL-000001');
+    expect((store.ministry as Row[])[0]).toMatchObject({ platformTenantId: PT, person: MISSIONARY });
+    expect((await deliver(person('ministry.staff.updated', { version: 2, country_iso2: null }))).json.result).toBe('updated MCL-000001');
+    expect(db.people.get(`${PT}:ministry:${MISSIONARY}`)!.fields).toMatchObject({ country: null, country_shared: false });
+    expect((await deliver(person('ministry.staff.updated', { version: 2 }))).json.result).toBe('stale MCL-000001');
+    expect(db.calls).not.toContain('upsertStaff');
+  });
+
+  it('a person id that is not a uuid is refused (400)', async () => {
+    await deliver(enabled());
+    expect((await deliver(person('ministry.staff.created', { person_id: 'person-1' }))).status).toBe(400);
+  });
+
+  it('there is no ministry.staff.left (leaving is recorded in HR)', async () => {
+    await deliver(enabled());
+    const r = await deliver(event('ministry.staff.left', { person_id: MISSIONARY, left_on: '2026-12-01' }));
+    expect(r.json.result ?? r.json.error).not.toMatch(/exit_started/);
+    expect(db.left).toEqual([]);
+  });
+
+  it('before HR is switched on: 425', async () => {
+    expect((await deliver(person('ministry.staff.created'))).status).toBe(425);
   });
 });
 

@@ -27,6 +27,12 @@
 //                                         ERP/FLEET_HR_CONTRACT.md), property (Figbloom Property: property managers
 //                                         and caretakers, ERP/PROPERTY_HR_CONTRACT.md), mapped in external_people with
 //                                         that source
+//   ministry.staff.created / .updated     Figbloom Ministry (missionaries and dairy farm workers ticked "Managed in
+//                                         Figbloom HR", ERP/MINISTRY_HR_CONTRACT.md): the same draft employee, through
+//                                         platform_upsert_ministry_staff() (ministryStaff()): versioned (an older
+//                                         version is "stale"), country only when Ministry shared it, start date on
+//                                         create, the person's Figbloom sub; a new one is announced back as
+//                                         hr.employee.linked. There is no ministry.staff.left: leaving is HR's exit.
 //   <product>.staff.left                  HR's exit for them (platform_staff_left())
 //   platform.member.changed               with PLATFORM_COMPANY_ADMINS on (needs migration 20261208100000): an Owner
 //                                         or company Admin (is_admin true) becomes ADMIN in this company, remembered as
@@ -73,12 +79,17 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SYNTHETIC_EMAIL_RE = /@([a-z0-9-]+\.)*(figbloom\.internal|invalid|local|localhost|example\.(com|org|net))$/i;
 
 // the products whose staff become HR employees (external_people.source = the product id)
-export const STAFF_SOURCES = ["schools", "fleet", "property"];
-export const PRODUCT_NAMES = { schools: "Figbloom Schools", fleet: "Figbloom Fleet", property: "Figbloom Property" };
+export const STAFF_SOURCES = ["schools", "fleet", "property", "ministry"];
+export const PRODUCT_NAMES = {
+  schools: "Figbloom Schools", fleet: "Figbloom Fleet", property: "Figbloom Property", ministry: "Figbloom Ministry",
+};
 export const MEMBER_CHANGED = "platform.member.changed";
 // another product switched on for the company (relayed to HR with HR's own tenant_local_id)
 export const PRODUCT_SWITCHED_ON = "platform.product.switched_on";
-const STAFF_EVENTS = new Set(STAFF_SOURCES.flatMap((p) => [`${p}.staff.created`, `${p}.staff.updated`, `${p}.staff.left`]));
+// Ministry sends no .left (MINISTRY_HR_CONTRACT decision 3: leaving is recorded in HR)
+const STAFF_EVENTS = new Set(
+  STAFF_SOURCES.flatMap((p) => [`${p}.staff.created`, `${p}.staff.updated`, ...(p === "ministry" ? [] : [`${p}.staff.left`])])
+);
 
 const on = (value) => /^(1|true|yes|on)$/i.test(String(value || "").trim());
 export const eventsEnabled = () => on(process.env.PLATFORM_EVENTS_ENABLED);
@@ -152,6 +163,71 @@ export function staffToEmployee(data) {
   return { first, middle, last, phone, email: realEmail(data?.email), job_title: title ? title.slice(0, 120) : null };
 }
 
+// ---- Ministry staff -> an employee (ERP/MINISTRY_HR_CONTRACT.md section 4)
+
+// the job title when Ministry sends none, by the kind of person
+export const MINISTRY_KINDS = { missionary: "Missionary", farm_worker: "Farm worker" };
+
+/** An ISO 3166 alpha-2 code as the country's English name (as HR's Country holds it), or null for anything else. */
+export function countryName(iso2) {
+  if (typeof iso2 !== "string" || !/^[A-Za-z]{2}$/.test(iso2.trim())) return null;
+  const code = iso2.trim().toUpperCase();
+  try {
+    const name = new Intl.DisplayNames(["en"], { type: "region" }).of(code);
+    return name && name !== code ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What a ministry.staff.* event's data becomes (platform_upsert_ministry_staff()'s fields): the name split as for the
+ * other products, the job title (else "Missionary" / "Farm worker"), the country by name only when Ministry shared it
+ * (country_iso2 null: a sensitive country, country_shared false), the start date, the person's Figbloom sub, the row
+ * version and, on a backfill, the employee Ministry says they already are. Ministry sends no email or phone; any it
+ * did send would be ignored. Throws an EventError (400) for data HR can't use.
+ */
+export function ministryToFields(data) {
+  const kind = data?.kind;
+  if (!Object.hasOwn(MINISTRY_KINDS, kind ?? "")) throw new EventError(400, "invalid_event", "data.kind must be missionary or farm_worker");
+  const version = data?.version;
+  if (!Number.isInteger(version) || version < 0 || version > 999999999) {
+    throw new EventError(400, "invalid_event", "data.version must be a whole number");
+  }
+  const e = staffToEmployee({ full_name: data?.full_name, job_title: data?.job_title || MINISTRY_KINDS[kind] });
+  if (!e.first) throw new EventError(400, "invalid_event", "data.full_name is missing");
+  const start = data?.start_date == null ? null : String(data.start_date);
+  if (start !== null && (!DATE_RE.test(start) || Number.isNaN(Date.parse(`${start}T00:00:00Z`)))) {
+    throw new EventError(400, "invalid_event", "data.start_date must be YYYY-MM-DD");
+  }
+  const country = data?.country_iso2 == null ? null : countryName(data.country_iso2);
+  if (data?.country_iso2 != null && !country) throw new EventError(400, "invalid_event", "data.country_iso2 must be an ISO 3166 code");
+  const sub = typeof data?.sign_in_subject === "string" && data.sign_in_subject.trim() ? data.sign_in_subject.trim() : null;
+  if (sub && sub.length > 200) throw new EventError(400, "invalid_event", "data.sign_in_subject is too long");
+  const hint = typeof data?.existing_employee_number === "string" && data.existing_employee_number.trim()
+    ? data.existing_employee_number.trim().slice(0, 60)
+    : null;
+  return {
+    first: e.first, middle: e.middle, last: e.last, job_title: e.job_title,
+    country, country_shared: country !== null, start_date: start, sign_in_subject: sub, version,
+    ...(hint ? { existing_employee_number: hint } : {}),
+  };
+}
+
+/** ministry.staff.created / .updated: the person's draft employee (platform_upsert_ministry_staff()). */
+export async function ministryStaff(type, platformTenantId, data, store) {
+  const person = typeof data?.person_id === "string" ? data.person_id.trim().toLowerCase() : "";
+  if (!UUID_RE.test(person)) throw new EventError(400, "invalid_event", "data.person_id must be a uuid");
+  const fields = ministryToFields(data);
+  const r = await store.upsertMinistryStaff({ platformTenantId, person, fields });
+  const outcome = typeof r?.outcome === "string" ? r.outcome : null;
+  if (!outcome) throw new Error("platform_upsert_ministry_staff returned nothing");
+  // never the name or the country in the log: only the ids
+  console.log(TAG, type, platformTenantId, person, r.employee_number ?? "-", outcome);
+  if (outcome === "awaiting_link") return `awaiting link to ${r.employee_number}`;
+  return `${outcome} ${r.employee_number}`;
+}
+
 // ---- the database (service role), behind a small interface so the routes can be tested without one
 
 export class EventError extends Error {
@@ -208,6 +284,8 @@ export function supabaseStore(db = admin) {
           p_last: last, p_phone: phone, p_email: email, p_job_title: jobTitle,
         })
       ),
+    upsertMinistryStaff: async ({ platformTenantId, person, fields }) =>
+      one(await rpc("platform_upsert_ministry_staff", { p_platform_tenant: platformTenantId, p_person: person, p: fields })),
     memberChanged: async ({ platformTenantId, sub, email, isAdmin, occurredAt }) =>
       rpc("platform_member_changed", {
         p_platform_tenant: platformTenantId, p_sub: sub, p_email: email, p_is_admin: isAdmin, p_occurred_at: occurredAt,
@@ -402,6 +480,7 @@ export async function applyEvent(event, { store, platform, timeoutMs, env = proc
 
   // <product>.staff.*: the product is the type's first part (the platform only relays a product's own types)
   const source = type.split(".")[0];
+  if (source === "ministry") return ministryStaff(type, platformTenantId, data, store);
 
   if (type.endsWith(".staff.left")) {
     const person = personId(data);
