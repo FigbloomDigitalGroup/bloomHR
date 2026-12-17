@@ -363,3 +363,37 @@ Service role only. Sending still needs `PLATFORM_EVENTS_ENABLED=true` on the bac
    `select * from public.platform_backfill_assets();` (every linked company) or
    `select * from public.platform_backfill_assets('<hr tenant id>');`. Safe to run again: a second run queues nothing.
    Companies that get Operations later are covered by `platform.product.switched_on`.
+
+## Reports for the ERP portal (ERP/REPORTS_PLATFORM_CONTRACT.md, phase 1b)
+
+HR sends two monthly totals per company linked to the platform (`tenants.platform_tenant_id`) to
+`POST /reports/observations` (metric observation contract v2), so they show on erp.figbloom.org/reports:
+
+| Figure | What counts |
+|---|---|
+| `hr.people.headcount` (People, operational, cross_product) | Employees (`worker_kind = 'employee'`: not contractors, not casuals) who had started on the day (`Start Date`, else the day they were added) and not left: a `Termination Date` after the day, or none and a Status that doesn't say they left (as `employee_is_current()`). The month's last day; today for the current month. |
+| `hr.payroll.cost` (Pay and payroll cost, personal, tenant only) | Gross pay plus the employer's costs on the payslips of the month's run whose country is **approved or paid** (drafts never count): Kenya NSSF and housing levy (employer shares at the month's rates) and NITA; Tanzania employer NSSF, SDL, WCF; Uganda employer NSSF. Contractors on the run count; casual pay runs don't. In the company's base currency (company profile, KES by default); USD payslips at their saved rate; pay in any other currency is left out and the figure is marked partial. Fewer than 5 people paid: sent as `insufficient_data` with no value; no approved payroll: `missing`. |
+
+Code: `hr_reports.js` (figures to observations, revisions, sending), `hr_report_month()` and
+`hr_report_observations` (migration `20261217100000_hr_reports_publisher.sql`), `scripts/backfill-hr-reports.mjs`.
+Every night at 02:00 Nairobi time pg_cron calls `POST /api/platform/reports/publish` (Vault `hr_api_url` and
+`platform_outbox_cron_secret`, as the outbox): the current month (provisional) and the previous month (closed from
+the `HR_REPORTS_CLOSE_DAY`th). An unchanged figure is not sent again; a changed one is the next revision. Only totals
+are sent; the logs show company ids and counts, never figures.
+
+### Settings (server only)
+
+| Name | Value |
+|---|---|
+| `HR_REPORTS_PUBLISH_ENABLED` | `on` to publish when pg_cron asks (anything else: 503, nothing sent) |
+| `HR_REPORTS_CLOSE_DAY` | optional, 1-28, default 10: from this day of the month the previous month is sent closed |
+| `PLATFORM_OUTBOX_CRON_SECRET`, `PLATFORM_API_URL`, `PLATFORM_TOKEN_URL`, `PLATFORM_CLIENT_ID`, `PLATFORM_CLIENT_SECRET` | as above (the `hr` service client, scope `platform/tenants.write`) |
+
+### Switching on (per environment, staging first)
+
+1. Apply the migration (`docs/DATABASE_CHANGES.md`). It schedules the nightly job; `set_platform_outbox_settings()`
+   must have been run once (above), or the job does nothing.
+2. Deploy the backend, then set `HR_REPORTS_PUBLISH_ENABLED=on`.
+3. Backfill once: `ENV_FILE=<file with the settings> node scripts/backfill-hr-reports.mjs` (dry run: counts only),
+   then the same with `--apply` (24 past months, closed, plus the current month; safe to run again).
+4. Check: `select status, count(*) from hr_report_observations group by 1;` (`refused` rows have `last_error`).

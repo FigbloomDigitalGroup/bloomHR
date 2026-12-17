@@ -28,6 +28,7 @@ import platformHelpdeskRouter from "./platform_helpdesk_routes.js";
 import platformHrAdminRouter from "./platform_hr_admin_routes.js";
 import platformSettingsRouter from "./platform_settings_routes.js";
 import { createOutboxRouter, createPlatformEventsRouter } from "./platform_events_routes.js";
+import { createReportsRouter } from "./hr_reports.js";
 import { createPlatformHandoffRouter } from "./platform_handoff_routes.js";
 import { createMyHrRouter } from "./my_hr_routes.js";
 import { createCognitoRouter } from "./cognito_routes.js";
@@ -87,6 +88,8 @@ export function buildApp({ mpesaRouter, routes = [] } = {}) {
   app.use("/api/operations-assets", createOperationsAssetsRouter());
   // HR's own events for the platform, sent when pg_cron asks (x-cron-secret)
   app.use("/api/platform/outbox", createOutboxRouter());
+  // HR's monthly figures for the ERP portal's Reports page, sent when pg_cron asks at night (x-cron-secret)
+  app.use("/api/platform/reports", createReportsRouter());
   // Figbloom's console (console.figbloom.org): platform admins, who may belong to no company
   app.use("/api/platform", platformRouter);
   // ...and Figbloom Schools there, through Schools' own platform-schools function (ERP/SCHOOLS_CONSOLE_CONTRACT.md)
