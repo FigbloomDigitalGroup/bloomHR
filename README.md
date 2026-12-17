@@ -1,5 +1,7 @@
 # Figbloom HR
 
+New to this project? Start with [docs/OVERVIEW.md](docs/OVERVIEW.md).
+
 Figbloom HR (bloomHR) is Figbloom's HR and payroll system for companies in East Africa. A company runs its people,
 time off, pay and approvals in one place, and every employee gets a staff portal for their own payslips, leave,
 requests and tasks.
