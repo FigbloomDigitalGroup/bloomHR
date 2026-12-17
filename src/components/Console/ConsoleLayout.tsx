@@ -294,7 +294,7 @@ export default function ConsoleLayout({ email, role, onSignOut, children, badges
           )}
         </div>
 
-        <nav aria-label="Console" className="-mx-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pb-3">
+        <nav aria-label="Console" className="sidebar-scroll -mx-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pb-3">
           <ul className="space-y-0.5">
             {HOME_NAV.map((item) => (
               <li key={item.path}>{link(item)}</li>
