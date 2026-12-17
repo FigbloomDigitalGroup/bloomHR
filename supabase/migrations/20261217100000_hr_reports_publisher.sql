@@ -146,6 +146,11 @@ create unique index if not exists hr_report_observations_revision_idx
 create index if not exists hr_report_observations_tenant_idx on public.hr_report_observations (tenant_id, period_from);
 
 alter table public.hr_report_observations enable row level security;
+-- like every company table: never another company's rows (the app's roles have no grant on it anyway)
+drop policy if exists tenant_isolation on public.hr_report_observations;
+create policy tenant_isolation on public.hr_report_observations as restrictive for all
+  using (tenant_id = (select public.current_tenant_id()))
+  with check (tenant_id = (select public.current_tenant_id()));
 revoke all on public.hr_report_observations from public, anon, authenticated;
 grant select, insert, update on public.hr_report_observations to service_role;
 
