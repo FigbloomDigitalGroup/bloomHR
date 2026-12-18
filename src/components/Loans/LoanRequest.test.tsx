@@ -46,6 +46,8 @@ vi.mock('../../lib/loanFormApi', () => ({
   attachSignedForm: vi.fn(),
   loadAffordability: vi.fn(async () => ({})),
   confirmAffordability: vi.fn(),
+  loadGuaranteesAgain: vi.fn(async () => ({})),
+  signAsGuarantorAgain: vi.fn(),
 }));
 // everyone here has a saved signature
 vi.mock('../../lib/signatures', () => ({
@@ -140,6 +142,96 @@ afterEach(() => {
 });
 
 const amount = () => screen.getByLabelText('Amount (KSh)');
+
+describe('applying again (repeat loans and top-ups)', () => {
+  const guarantor = {
+    loan_id: 'l1',
+    employee_number: 'E2',
+    guarantor_name: 'Peter Otieno',
+    status: 'signed',
+  };
+
+  it('tops up a loan more than half repaid: details and guarantor copied, the balance cleared first', async () => {
+    mocked.loadMyLoans.mockResolvedValue([
+      loan({
+        residential_address: 'Kileleshwa, Nairobi',
+        disbursement_account: '0712 345 678',
+        other_loan_repayments: 1500,
+        reason: 'Rent and school fees',
+        repayments: [
+          { loan_id: 'l1', pay_period: '2026-10', amount: 4000 },
+          { loan_id: 'l1', pay_period: '2026-11', amount: 4000 },
+        ],
+      }),
+    ] as never);
+    vi.mocked(formApi.loadGuarantors).mockResolvedValue({ l1: guarantor } as never);
+    render(<LoanRequest />);
+    const offer = await screen.findByTestId('repeat-loan-offer');
+    expect(offer.textContent).toMatch(/KSh 4,000 is still owed/);
+    fireEvent.click(within(offer).getByRole('button', { name: 'Top up' }));
+
+    expect((screen.getByLabelText('Where you live (residential address)') as HTMLInputElement).value).toBe('Kileleshwa, Nairobi');
+    expect((screen.getByLabelText('Pay the loan to (M-Pesa number or account)') as HTMLInputElement).value).toBe('0712 345 678');
+    expect((screen.getByLabelText('What is it for?') as HTMLTextAreaElement).value).toBe('Rent and school fees');
+    expect(screen.getByTestId('same-guarantor').textContent).toMatch(/Peter Otieno, as last time/);
+
+    // the new loan can't be less than what it clears
+    fireEvent.change(amount(), { target: { value: '3000' } });
+    expect(screen.getByRole('alert').textContent).toMatch(/Borrow more than KSh 4,000/);
+
+    fireEvent.change(amount(), { target: { value: '20000' } });
+    const maths = screen.getByTestId('topup-maths');
+    expect(maths.textContent).toMatch(/New loanKSh 20,000/);
+    expect(maths.textContent).toMatch(/− KSh 4,000/);
+    expect(maths.textContent).toMatch(/You receiveKSh 16,000/);
+
+    fireEvent.click(screen.getByRole('button', { name: /Send top-up request/ }));
+    await vi.waitFor(() =>
+      expect(mocked.requestLoan).toHaveBeenCalledWith(
+        ME,
+        expect.objectContaining({
+          amount: 20000,
+          reason: 'Rent and school fees',
+          repeatOf: 'l1',
+          details: { residentialAddress: 'Kileleshwa, Nairobi', otherLoanRepayments: '1500', disbursementAccount: '0712 345 678' },
+        })
+      )
+    );
+    await vi.waitFor(() => expect(formApi.setGuarantor).toHaveBeenCalledWith('new-loan', 'E2'));
+  });
+
+  it('says why a top-up is not open yet', async () => {
+    // 4,000 of 12,000 repaid: a third, under the company's 50%
+    mocked.loadMyLoans.mockResolvedValue([loan({})] as never);
+    render(<LoanRequest />);
+    const offer = await screen.findByTestId('repeat-loan-offer');
+    expect(within(offer).queryByRole('button', { name: 'Top up' })).toBeNull();
+    expect(screen.getByTestId('repeat-loan-reason').textContent).toBe(
+      'A top-up opens once 50% of your current loan is repaid. You have repaid KSh 4,000 of KSh 12,000 (33.3%): KSh 2,000 to go.'
+    );
+    expect(screen.getByTestId('topup-reason-l1')).toBeTruthy();
+  });
+
+  it('repeats a repaid loan with nothing to settle', async () => {
+    mocked.loadMyLoans.mockResolvedValue([loan({ status: 'completed', repayments: [{ loan_id: 'l1', pay_period: '2026-10', amount: 12000 }] })] as never);
+    render(<LoanRequest />);
+    const offer = await screen.findByTestId('repeat-loan-offer');
+    fireEvent.click(within(offer).getByRole('button', { name: 'Apply again' }));
+    fireEvent.change(amount(), { target: { value: '20000' } });
+    expect(screen.queryByTestId('topup-maths')).toBeNull();
+    expect(screen.getByRole('button', { name: /Send repeat loan request/ })).toBeTruthy();
+  });
+
+  it('shows a top-up on its card, and the loan it settled', async () => {
+    mocked.loadMyLoans.mockResolvedValue([
+      loan({ id: 'l2', principal: 20000, total_repayable: 20000, status: 'approved', repeat_of_loan_id: 'l1', settled_amount: 4000, created_at: '2026-12-01T10:00:00Z', repayments: [] }),
+      loan({ status: 'completed', settled_by_loan_id: 'l2', settled_at: '2026-12-02T10:00:00Z' }),
+    ] as never);
+    render(<LoanRequest />);
+    expect((await screen.findByTestId('topup-l2')).textContent).toMatch(/Clears KSh 4,000 still owed on your earlier loan; you receive KSh 16,000/);
+    expect(screen.getByTestId('settled-l1').textContent).toMatch(/Settled by your top-up/);
+  });
+});
 
 describe('applying for a loan', () => {
   it('works out the instalment, the interest and the total as they type', async () => {

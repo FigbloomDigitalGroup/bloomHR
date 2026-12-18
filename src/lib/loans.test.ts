@@ -9,9 +9,12 @@ import {
   maxLoanFor,
   maxMonthsFor,
   monthlyInstalment,
+  loanPaidOut,
   outstandingBalance,
+  repeatLoanOption,
   scheduleTotals,
   settingsError,
+  topUpMaths,
   totalInterest,
   validateLoanRequest,
   type PayrollLoan,
@@ -191,5 +194,58 @@ describe('limits and checks', () => {
     expect(settingsError({ ...DEFAULT_LOAN_SETTINGS, annual_rate: 120 })).toMatch(/between 0% and 100%/);
     expect(settingsError({ ...DEFAULT_LOAN_SETTINGS, min_months: 13 })).toMatch(/can’t be longer/);
     expect(settingsError({ ...DEFAULT_LOAN_SETTINGS, max_amount: 0 })).toMatch(/above 0/);
+  });
+});
+
+describe('repeat loans and top-ups', () => {
+  const settings = { repeat_loans: true, topup_min_repaid_percent: 50, staff_can_apply: true };
+  const loan = (over: Record<string, unknown> = {}) => ({
+    id: 'l1',
+    principal: 12000,
+    status: 'repaying' as const,
+    created_at: '2026-09-01T00:00:00Z',
+    total_repayable: 12000,
+    schedule: loanSchedule(12000, 0, 3, 'reducing_balance', '2026-10'),
+    repayments: [{ pay_period: '2026-10', amount: 4000 }],
+    ...over,
+  });
+
+  it('opens a top-up once the company\'s share is repaid, clearing what is still owed', () => {
+    const under = repeatLoanOption([loan()], settings);
+    expect(under).toMatchObject({ eligible: false, topUp: true, outstanding: 8000, repaidPercent: 33.3, toGo: 2000 });
+    expect(under.reason).toMatch(/A top-up opens once 50% of your current loan is repaid/);
+    const half = repeatLoanOption([loan({ repayments: [{ pay_period: '2026-10', amount: 6000 }] })], settings);
+    expect(half).toMatchObject({ eligible: true, reason: null, topUp: true, outstanding: 6000, repaidPercent: 50 });
+    expect(repeatLoanOption([loan()], { ...settings, topup_min_repaid_percent: 30 }).eligible).toBe(true);
+  });
+
+  it('a repaid loan is a plain repeat, with nothing to settle', () => {
+    expect(repeatLoanOption([loan({ status: 'completed' })], settings)).toMatchObject({ eligible: true, topUp: false, outstanding: 0, repaidPercent: 100 });
+  });
+
+  it('uses the latest loan paid out, not one already settled; nothing without a loan paid out', () => {
+    expect(repeatLoanOption([], settings)).toMatchObject({ loan: null, eligible: false });
+    expect(repeatLoanOption([loan({ status: 'approved' })], settings).loan).toBeNull();
+    const newer = loan({ id: 'l2', created_at: '2026-11-01T00:00:00Z', status: 'disbursed', repayments: [] });
+    expect(repeatLoanOption([loan({ status: 'completed', settled_by_loan_id: 'l2' }), newer], settings).loan?.id).toBe('l2');
+  });
+
+  it('is closed while a request waits, when repeats are off, or applications are closed', () => {
+    const done = loan({ status: 'completed' });
+    expect(repeatLoanOption([done, { ...loan({ id: 'r', status: 'requested' }) }], settings).reason).toMatch(/waiting for a decision/);
+    expect(repeatLoanOption([done], { ...settings, repeat_loans: false }).reason).toMatch(/turned off/);
+    expect(repeatLoanOption([done], { ...settings, staff_can_apply: false }).reason).toMatch(/closed/);
+  });
+
+  it('pays out the new loan less the balance it clears (and less interest taken up front)', () => {
+    expect(topUpMaths(20000, { paidOut: 20000 }, 6000)).toEqual({ amount: 20000, settled: 6000, payout: 14000 });
+    expect(loanPaidOut({ principal: 20000, interest_method: 'reducing_balance', total_interest: 1200, settled_amount: 6000 })).toBe(14000);
+    expect(loanPaidOut({ principal: 20000, interest_method: 'upfront', total_interest: 4000, settled_amount: 6000 })).toBe(10000);
+    expect(loanPaidOut({ principal: 20000, interest_method: 'upfront', total_interest: 4000 })).toBe(16000);
+  });
+
+  it('checks the top-up setting', () => {
+    expect(settingsError({ ...DEFAULT_LOAN_SETTINGS, topup_min_repaid_percent: 120 })).toMatch(/top-up/);
+    expect(settingsError(DEFAULT_LOAN_SETTINGS)).toBeNull();
   });
 });

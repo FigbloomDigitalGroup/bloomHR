@@ -44,6 +44,10 @@ export interface LoanSettings {
    */
   affordability_flag_percent: number | null;
   staff_can_apply: boolean;
+  /** Staff may apply again from their last loan, without the whole form (20261218100000). */
+  repeat_loans: boolean;
+  /** A top-up opens once this % of the current loan (of its total to repay) is repaid; a repaid loan can always be repeated. */
+  topup_min_repaid_percent: number;
   /**
    * Fixed terms, each with its own rate (20261118500000), e.g. 3 months at 20% and 6 at 25%. Empty: any term from the
    * shortest to the longest, at the company's or the loan type's rate.
@@ -72,6 +76,8 @@ export const DEFAULT_LOAN_SETTINGS: LoanSettings = {
   min_take_home_divisor: null,
   affordability_flag_percent: null,
   staff_can_apply: true,
+  repeat_loans: true,
+  topup_min_repaid_percent: 50,
   term_rates: [],
 };
 
@@ -247,9 +253,12 @@ export const scheduleTotals = (schedule: LoanInstalment[]): LoanTotals => {
   return { instalment: schedule[0]?.payment ?? 0, totalInterest, totalRepayable, paidOut: round2(totalRepayable - totalInterest) };
 };
 
-/** What is paid out to the employee for a loan (the amount, less up-front interest). */
-export const loanPaidOut = (loan: { principal: number; interest_method: string; total_interest: number | null }) =>
-  loan.interest_method === 'upfront' ? round2(loan.principal - (loan.total_interest ?? 0)) : loan.principal;
+/**
+ * What is paid out to the employee for a loan: the amount, less up-front interest, less the earlier loan's balance a
+ * top-up clears (settled_amount).
+ */
+export const loanPaidOut = (loan: { principal: number; interest_method: string; total_interest: number | null; settled_amount?: number | null }) =>
+  round2((loan.interest_method === 'upfront' ? loan.principal - (loan.total_interest ?? 0) : loan.principal) - (loan.settled_amount ?? 0));
 
 /** Total interest over the loan. */
 export const totalInterest = (schedule: LoanInstalment[]) => scheduleTotals(schedule).totalInterest;
@@ -394,6 +403,7 @@ export const settingsError = (s: LoanSettings): string | null => {
   if (s.affordability_flag_percent !== null && !(s.affordability_flag_percent > 0 && s.affordability_flag_percent <= 100)) {
     return 'The affordability flag must be between 0% and 100%, or left empty.';
   }
+  if (!(s.topup_min_repaid_percent >= 0 && s.topup_min_repaid_percent <= 100)) return 'The share repaid before a top-up must be between 0% and 100%.';
   for (const t of s.term_rates) {
     if (!Number.isInteger(t.months) || t.months < 1 || t.months > 120) return 'Each fixed term must be 1 to 120 whole months.';
     if (!(t.rate >= 0 && t.rate <= 100)) return 'Each fixed term’s rate must be between 0% and 100%.';
@@ -401,3 +411,81 @@ export const settingsError = (s: LoanSettings): string | null => {
   if (new Set(s.term_rates.map((t) => t.months)).size !== s.term_rates.length) return 'Each fixed term can be listed once.';
   return null;
 };
+
+// ---------------------------------------------------------------------------------------------
+// repeat loans and top-ups (20261218100000; the database's employee_loans_topup checks the same)
+// ---------------------------------------------------------------------------------------------
+
+/** The loans a repeat loan can start from: paid out, and not already settled by a top-up. */
+const REPEATABLE: LoanStatus[] = ['disbursed', 'repaying', 'completed'];
+
+export interface RepeatableLoan {
+  id: string;
+  principal: number;
+  status: LoanStatus;
+  created_at: string;
+  total_repayable: number | null;
+  settled_by_loan_id?: string | null;
+  repeat_of_loan_id?: string | null;
+  schedule: LoanInstalment[];
+  repayments: Pick<LoanRepayment, 'pay_period' | 'amount'>[];
+}
+
+export interface RepeatOption {
+  /** the loan a repeat loan would start from (the latest paid out), or null when there is none */
+  loan: RepeatableLoan | null;
+  eligible: boolean;
+  /** why not, in words, when not eligible */
+  reason: string | null;
+  /** a top-up (a balance is still owed) or a repeat of a repaid loan */
+  topUp: boolean;
+  repaid: number;
+  totalRepayable: number;
+  /** what the new loan clears first: the balance still owed */
+  outstanding: number;
+  repaidPercent: number;
+  minPercent: number;
+  /** what is still to be repaid before a top-up opens */
+  toGo: number;
+}
+
+/**
+ * Whether the employee can apply again (a repeat loan, or a top-up of the loan they are repaying), from their loans
+ * newest first. The latest loan paid out is the one repeated. A balance still owed must be at least the company's share
+ * repaid; the new loan clears it first.
+ */
+export const repeatLoanOption = (
+  loans: (RepeatableLoan & { status: LoanStatus })[],
+  settings: Pick<LoanSettings, 'repeat_loans' | 'topup_min_repaid_percent' | 'staff_can_apply'>
+): RepeatOption => {
+  const minPercent = Number(settings.topup_min_repaid_percent ?? 50);
+  const none = { loan: null, eligible: false, topUp: false, repaid: 0, totalRepayable: 0, outstanding: 0, repaidPercent: 0, minPercent, toGo: 0 };
+  const latest = [...loans].sort((a, b) => b.created_at.localeCompare(a.created_at)).find((l) => REPEATABLE.includes(l.status) && !l.settled_by_loan_id) ?? null;
+  if (!latest) return { ...none, reason: 'Apply again once you have had a loan paid out.' };
+  const totalRepayable = Number(latest.total_repayable ?? scheduleTotals(latest.schedule).totalRepayable);
+  const repaid = repaidBefore(latest.repayments);
+  const outstanding = latest.status === 'completed' ? 0 : Math.max(0, round2(totalRepayable - repaid));
+  const repaidPercent = latest.status === 'completed' || totalRepayable <= 0 ? 100 : Math.floor((repaid * 1000) / totalRepayable) / 10;
+  const toGo = outstanding > 0 ? Math.max(0, Math.ceil((totalRepayable * minPercent) / 100 - repaid)) : 0;
+  const base = { loan: latest, topUp: outstanding > 0, repaid, totalRepayable, outstanding, repaidPercent, minPercent, toGo };
+  const waiting = loans.find((l) => l.status === 'requested' || (l.status === 'approved' && l.repeat_of_loan_id === latest.id));
+  const reason = !settings.staff_can_apply
+    ? 'Loan applications are closed. Please speak to HR.'
+    : !settings.repeat_loans
+      ? 'Repeat loans and top-ups are turned off. Apply for a new loan instead.'
+      : waiting
+        ? waiting.status === 'requested'
+          ? 'You already have a loan request waiting for a decision.'
+          : 'Your top-up is approved and waiting to be paid out.'
+        : outstanding > 0 && repaidPercent < minPercent
+          ? `A top-up opens once ${minPercent}% of your current loan is repaid. You have repaid ${formatKsh(repaid)} of ${formatKsh(totalRepayable)} (${repaidPercent}%): ${formatKsh(toGo)} to go.`
+          : null;
+  return { ...base, eligible: reason === null, reason };
+};
+
+/** The top-up's sums: what the new loan clears of the earlier one, and what is paid out. */
+export const topUpMaths = (amount: number, totals: Pick<LoanTotals, 'paidOut'>, outstanding: number) => ({
+  amount,
+  settled: round2(outstanding),
+  payout: round2(totals.paidOut - outstanding),
+});

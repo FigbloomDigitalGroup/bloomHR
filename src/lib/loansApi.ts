@@ -50,6 +50,13 @@ export interface EmployeeLoan {
   residential_address?: string | null;
   other_loan_repayments?: number | null;
   disbursement_account?: string | null;
+  /** a repeat loan or top-up: the earlier loan it repeats (20261218100000) */
+  repeat_of_loan_id?: string | null;
+  /** what it clears of the earlier loan (its balance still owed; fixed at approval). 0: a repeat of a repaid loan */
+  settled_amount?: number | null;
+  /** on the earlier loan: the top-up that settled it, and when */
+  settled_by_loan_id?: string | null;
+  settled_at?: string | null;
   /** added on the HR screen: the employee's name */
   employee_name?: string;
 }
@@ -66,6 +73,7 @@ const toLoan = (row: Record<string, unknown>): EmployeeLoan =>
     total_interest: num(row.total_interest),
     total_repayable: num(row.total_repayable),
     other_loan_repayments: num(row.other_loan_repayments),
+    settled_amount: num(row.settled_amount),
   }) as EmployeeLoan;
 
 const toInstalment = (row: Record<string, unknown>): LoanInstalment => ({
@@ -86,7 +94,7 @@ const friendly = (error: { message?: string } | null) => new Error(error?.messag
 export async function loadLoanSettings(): Promise<LoanSettings> {
   const { data, error } = await supabase
     .from('loan_settings')
-    .select('annual_rate, interest_method, min_months, max_months, max_amount, max_salary_multiple, max_instalment_divisor, min_take_home_divisor, affordability_flag_percent, staff_can_apply, term_rates')
+    .select('annual_rate, interest_method, min_months, max_months, max_amount, max_salary_multiple, max_instalment_divisor, min_take_home_divisor, affordability_flag_percent, staff_can_apply, repeat_loans, topup_min_repaid_percent, term_rates')
     .maybeSingle();
   if (error) throw error;
   if (!data) return DEFAULT_LOAN_SETTINGS;
@@ -101,6 +109,8 @@ export async function loadLoanSettings(): Promise<LoanSettings> {
     min_take_home_divisor: num(data.min_take_home_divisor),
     affordability_flag_percent: num(data.affordability_flag_percent),
     staff_can_apply: data.staff_can_apply !== false,
+    repeat_loans: data.repeat_loans !== false,
+    topup_min_repaid_percent: data.topup_min_repaid_percent == null ? 50 : Number(data.topup_min_repaid_percent),
     term_rates: Array.isArray(data.term_rates)
       ? (data.term_rates as { months: unknown; rate: unknown }[]).map((t) => ({ months: Number(t.months), rate: Number(t.rate) })).sort((a, b) => a.months - b.months)
       : [],
@@ -211,6 +221,8 @@ export async function requestLoan(
     startPeriod?: string;
     /** their current net pay, when their latest payslip is out of date */
     statedNetPay?: number | null;
+    /** a repeat loan or top-up of this earlier loan of theirs */
+    repeatOf?: string | null;
   }
 ): Promise<string> {
   const { data, error } = await supabase.from('employee_loans').insert({
@@ -222,6 +234,7 @@ export async function requestLoan(
     ...(input.statedNetPay != null ? { stated_net_pay: input.statedNetPay } : {}),
     reason: input.reason.trim(),
     status: 'requested',
+    ...(input.repeatOf ? { repeat_of_loan_id: input.repeatOf } : {}),
     ...applicationColumns(input.details),
   }).select('id').single();
   if (error) throw friendly(error);
