@@ -9,6 +9,7 @@ import {
   addMonths,
   currentPeriod,
   type InterestMethod,
+  type LoanDecider,
   type LoanInstalment,
   type LoanProduct,
   type LoanRepayment,
@@ -57,6 +58,11 @@ export interface EmployeeLoan {
   /** on the earlier loan: the top-up that settled it, and when */
   settled_by_loan_id?: string | null;
   settled_at?: string | null;
+  /** who decides and pays it out, fixed when it was asked for (20261218200000) */
+  decision_source?: LoanDecider;
+  /** Bloom Loan's own reference for it, and for its payout */
+  external_ref?: string | null;
+  disbursement_ref?: string | null;
   /** added on the HR screen: the employee's name */
   employee_name?: string;
 }
@@ -94,7 +100,7 @@ const friendly = (error: { message?: string } | null) => new Error(error?.messag
 export async function loadLoanSettings(): Promise<LoanSettings> {
   const { data, error } = await supabase
     .from('loan_settings')
-    .select('annual_rate, interest_method, min_months, max_months, max_amount, max_salary_multiple, max_instalment_divisor, min_take_home_divisor, affordability_flag_percent, staff_can_apply, repeat_loans, topup_min_repaid_percent, term_rates')
+    .select('annual_rate, interest_method, min_months, max_months, max_amount, max_salary_multiple, max_instalment_divisor, min_take_home_divisor, affordability_flag_percent, staff_can_apply, repeat_loans, topup_min_repaid_percent, decided_by, term_rates')
     .maybeSingle();
   if (error) throw error;
   if (!data) return DEFAULT_LOAN_SETTINGS;
@@ -111,6 +117,7 @@ export async function loadLoanSettings(): Promise<LoanSettings> {
     staff_can_apply: data.staff_can_apply !== false,
     repeat_loans: data.repeat_loans !== false,
     topup_min_repaid_percent: data.topup_min_repaid_percent == null ? 50 : Number(data.topup_min_repaid_percent),
+    decided_by: data.decided_by === 'bloom_loan' ? 'bloom_loan' : 'hr',
     term_rates: Array.isArray(data.term_rates)
       ? (data.term_rates as { months: unknown; rate: unknown }[]).map((t) => ({ months: Number(t.months), rate: Number(t.rate) })).sort((a, b) => a.months - b.months)
       : [],

@@ -134,6 +134,27 @@ function RepeatLine({ loan, previous }: { loan: EmployeeLoan; previous?: Employe
   );
 }
 
+/** A loan Bloom Loan decides and pays out: where it stands with Bloom Loan, and its references. */
+function BloomLine({ loan }: { loan: EmployeeLoan }) {
+  const where =
+    loan.status === 'requested'
+      ? 'Bloom Loan decides it once the borrower and guarantor have signed. There is nothing to approve here.'
+      : loan.status === 'approved'
+        ? 'Approved by Bloom Loan, which pays it out (after you accept the signed form, if it is required). Payroll deducts from the first repayment month once it is paid out.'
+        : loan.status === 'rejected'
+          ? 'Turned down by Bloom Loan.'
+          : ['disbursed', 'repaying', 'completed'].includes(loan.status)
+            ? 'Paid out by Bloom Loan. Payroll deducts the repayments and tells Bloom Loan of each.'
+            : 'Withdrawn: Bloom Loan was told.';
+  return (
+    <p className="mt-1.5 mb-0 text-[12px] text-muted-foreground" data-testid={`bloom-${loan.id}`}>
+      {where}
+      {loan.external_ref ? ` Bloom Loan reference ${loan.external_ref}.` : ''}
+      {loan.disbursement_ref ? ` Payout reference ${loan.disbursement_ref}.` : ''}
+    </p>
+  );
+}
+
 export default function LoansAdmin() {
   const { hasAnyPermission, loading: permissionsLoading } = usePermissions();
   // Staff loans or Payroll (administrators hold every module)
@@ -454,6 +475,11 @@ export default function LoansAdmin() {
                           {Number(loan.settled_amount) > 0 ? 'Top-up' : 'Repeat loan'}
                         </span>
                       )}
+                      {loan.decision_source === 'bloom_loan' && (
+                        <span className="inline-block mt-1 ml-1 px-2 py-0.5 rounded-full bg-secondary text-[11px] font-semibold text-ink" data-testid={`bloom-badge-${loan.id}`}>
+                          Bloom Loan
+                        </span>
+                      )}
                     </div>
                     <div className="text-right">
                       <div className="text-[15px] font-bold text-ink">{formatKsh(loan.principal)}</div>
@@ -482,6 +508,7 @@ export default function LoansAdmin() {
                       <ApprovalChain chain={chains[loan.id]} compact />
                     </div>
                   )}
+                  {loan.decision_source === 'bloom_loan' && <BloomLine loan={loan} />}
 
                   {loan.decided_by_email && tab !== 'requests' && (
                     <p className="mt-1 text-[11px] text-muted-foreground">
@@ -535,7 +562,7 @@ export default function LoansAdmin() {
                         </Button>
                       </>
                     )}
-                    {canManage && loan.status === 'approved' && !formHoldsPayout(forms[loan.id]) && <RecordPaymentLink />}
+                    {canManage && loan.status === 'approved' && loan.decision_source !== 'bloom_loan' && !formHoldsPayout(forms[loan.id]) && <RecordPaymentLink />}
                     {canManage && ['requested', 'approved'].includes(loan.status) && (
                       <Button variant="ghost" onClick={() => void cancel(loan)} disabled={busy} icon={<Ban className="w-3.5 h-3.5" />}>
                         Cancel
