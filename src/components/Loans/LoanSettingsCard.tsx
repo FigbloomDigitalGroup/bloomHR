@@ -35,6 +35,8 @@ interface Form {
   min_take_home_divisor: string;
   affordability_flag_percent: string;
   staff_can_apply: boolean;
+  repeat_loans: boolean;
+  topup_min_repaid_percent: string;
   terms: { months: string; rate: string }[];
 }
 
@@ -49,6 +51,8 @@ const toForm = (s: LoanSettings): Form => ({
   min_take_home_divisor: s.min_take_home_divisor === null ? '' : String(s.min_take_home_divisor),
   affordability_flag_percent: s.affordability_flag_percent === null ? '' : String(s.affordability_flag_percent),
   staff_can_apply: s.staff_can_apply,
+  repeat_loans: s.repeat_loans,
+  topup_min_repaid_percent: String(s.topup_min_repaid_percent),
   terms: s.term_rates.map((t) => ({ months: String(t.months), rate: String(t.rate) })),
 });
 
@@ -63,6 +67,8 @@ const fromForm = (f: Form): LoanSettings => ({
   min_take_home_divisor: f.min_take_home_divisor.trim() === '' ? null : Number(f.min_take_home_divisor),
   affordability_flag_percent: f.affordability_flag_percent.trim() === '' ? null : Number(f.affordability_flag_percent),
   staff_can_apply: f.staff_can_apply,
+  repeat_loans: f.repeat_loans,
+  topup_min_repaid_percent: f.topup_min_repaid_percent.trim() === '' ? 50 : Number(f.topup_min_repaid_percent),
   term_rates: f.terms.filter((t) => t.months.trim() !== '' || t.rate.trim() !== '').map((t) => ({ months: Number(t.months), rate: Number(t.rate) })),
 });
 
@@ -258,6 +264,25 @@ export default function LoanSettingsCard({ canEdit: canEditProp, className = '' 
           />
           <span className="text-[12.5px] text-ink">Staff can apply in the staff portal</span>
         </label>
+        <label className="flex items-start gap-2 pt-6">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-brand"
+            checked={form.repeat_loans}
+            disabled={!canEdit}
+            onChange={(e) => setForm({ ...form, repeat_loans: e.target.checked })}
+          />
+          <span className="text-[12.5px] text-ink">
+            Repeat loans and top-ups: staff whose last loan was paid out apply again with their details and guarantor copied, and one approver decides
+          </span>
+        </label>
+        {form.repeat_loans &&
+          field(
+            'topup_min_repaid_percent',
+            'Top-up once this % of the current loan is repaid',
+            'For example 50: from then on the new loan first clears what is still owed, and pays out the rest. A repaid loan can always be repeated',
+            { min: 0, max: 100, step: '1' }
+          )}
       </div>
 
       <div className="mt-4 pt-3 border-t border-border">

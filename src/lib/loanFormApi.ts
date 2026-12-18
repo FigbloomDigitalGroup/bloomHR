@@ -403,6 +403,39 @@ export async function signAsGuarantor(
   if (error) fail(error, 'You did not sign. Please try again.');
 }
 
+/** A repeat loan whose earlier loan this guarantor signed for: what they gave then (20261218100000). */
+export interface GuaranteeAgain {
+  loan_id: string;
+  previous_loan_id: string;
+  previous_principal: number;
+  settled_amount: number | null;
+  relationship: string | null;
+  alternative_phone: string | null;
+  residential_address: string | null;
+}
+
+/** The repeat loans among these where the signed-in guarantor can confirm again in one tap, by loan id. */
+export async function loadGuaranteesAgain(loanIds: string[]): Promise<Record<string, GuaranteeAgain>> {
+  if (loanIds.length === 0) return {};
+  const { data, error } = await supabase.rpc('loan_guarantor_again', { p_loans: loanIds });
+  if (error) return {};
+  const out: Record<string, GuaranteeAgain> = {};
+  for (const row of (data ?? []) as Record<string, unknown>[]) {
+    out[String(row.loan_id)] = {
+      ...(row as unknown as GuaranteeAgain),
+      previous_principal: Number(row.previous_principal),
+      settled_amount: row.settled_amount == null ? null : Number(row.settled_amount),
+    };
+  }
+  return out;
+}
+
+/** One tap: sign as guarantor of a repeat loan with what was given for the earlier loan, and the saved signature. */
+export async function signAsGuarantorAgain(loanId: string, signature: string): Promise<void> {
+  const { error } = await supabase.rpc('loan_guarantor_sign_again', { p_loan: loanId, p_signature: signature });
+  if (error) fail(error, 'You did not sign. Please try again.');
+}
+
 export async function declineGuarantee(loanId: string, reason: string): Promise<void> {
   const { error } = await supabase.rpc('loan_guarantor_decline', { p_loan: loanId, p_reason: reason.trim() });
   if (error) fail(error, 'Not declined. Please try again.');
@@ -442,6 +475,7 @@ export async function loadGuarantorView(loanId: string): Promise<GuarantorView> 
     total_interest: numOrNull(v.loan.total_interest),
     total_repayable: numOrNull(v.loan.total_repayable),
     other_loan_repayments: numOrNull(v.loan.other_loan_repayments),
+    settled_amount: numOrNull(v.loan.settled_amount),
     employee_name: v.borrower_name,
     decided_by_email: null,
     decision_comment: null,

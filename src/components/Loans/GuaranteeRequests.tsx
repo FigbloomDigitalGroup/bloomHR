@@ -7,11 +7,24 @@ import LoanAgreementDocument from './LoanAgreementDocument';
 import { LoaderBlock } from '../UI/FigbloomLoader';
 import { formatKsh } from '../../lib/loans';
 import { loanFormFileName, type LoanGuarantor } from '../../lib/loanForm';
-import { declineGuarantee, downloadLoanFormPdf, loadGuarantorView, loadMyGuarantees, signAsGuarantor, type GuarantorView } from '../../lib/loanFormApi';
+import {
+  declineGuarantee,
+  downloadLoanFormPdf,
+  loadGuaranteesAgain,
+  loadGuarantorView,
+  loadMyGuarantees,
+  signAsGuarantor,
+  signAsGuarantorAgain,
+  type GuaranteeAgain,
+  type GuarantorView,
+} from '../../lib/loanFormApi';
+import { loadMySignature } from '../../lib/signatures';
 
 // Staff portal: the loans colleagues asked the signed-in employee to guarantee. They read the loan's terms on the form
 // (not the borrower's personal details), then sign with their saved signature, adding how they know the borrower and
-// how to reach them, or decline with a reason. Nothing shows when nobody has asked them.
+// how to reach them, or decline with a reason. Nothing shows when nobody has asked them. On a repeat loan or top-up of
+// a loan they guaranteed before, they confirm again in one tap: the same details as last time, with their saved
+// signature (20261218100000).
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message) || fallback;
 const inputClass =
@@ -20,6 +33,7 @@ const inputClass =
 export default function GuaranteeRequests({ employeeNumber }: { employeeNumber: string }) {
   const [asked, setAsked] = useState<LoanGuarantor[]>([]);
   const [views, setViews] = useState<Record<string, GuarantorView>>({});
+  const [again, setAgain] = useState<Record<string, GuaranteeAgain>>({});
   const [open, setOpen] = useState<{ loanId: string; mode: 'read' | 'sign' | 'decline' } | null>(null);
   const [details, setDetails] = useState({ relationship: '', alternativePhone: '', address: '' });
   const [signature, setSignature] = useState<string | null>(null);
@@ -33,6 +47,7 @@ export default function GuaranteeRequests({ employeeNumber }: { employeeNumber: 
     setAsked(mine);
     const loaded = await Promise.all(mine.map((g) => loadGuarantorView(g.loan_id).then((v) => [g.loan_id, v] as const).catch(() => null)));
     setViews(Object.fromEntries(loaded.filter(Boolean) as (readonly [string, GuarantorView])[]));
+    setAgain(await loadGuaranteesAgain(mine.filter((g) => g.status === 'asked').map((g) => g.loan_id)).catch(() => ({})));
   }, [employeeNumber]);
 
   useEffect(() => {
@@ -60,6 +75,19 @@ export default function GuaranteeRequests({ employeeNumber }: { employeeNumber: 
     } finally {
       setBusy(false);
     }
+  };
+
+  /** One tap: their saved signature and last time's details. Without a saved signature, the usual form, filled in. */
+  const confirmAgain = async (loanId: string) => {
+    const a = again[loanId];
+    const saved = await loadMySignature().catch(() => null);
+    if (!saved) {
+      setDetails({ relationship: a?.relationship ?? '', alternativePhone: a?.alternative_phone ?? '', address: a?.residential_address ?? '' });
+      setOpen({ loanId, mode: 'sign' });
+      toast('Draw or save your signature to sign');
+      return;
+    }
+    await act(() => signAsGuarantorAgain(loanId, saved), 'Confirmed as guarantor');
   };
 
   const download = async () => {
@@ -95,6 +123,15 @@ export default function GuaranteeRequests({ employeeNumber }: { employeeNumber: 
                     tone={g.status === 'signed' ? 'success' : g.status === 'declined' ? 'neutral' : 'warning'}
                   />
                 </div>
+                {g.status === 'asked' && again[g.loan_id] && (
+                  <p className="mt-2 mb-0 text-[12px] text-ink" data-testid={`guarantee-again-${g.loan_id}`}>
+                    You guaranteed their earlier loan of {formatKsh(again[g.loan_id].previous_principal)}. This is a{' '}
+                    {Number(again[g.loan_id].settled_amount) > 0
+                      ? `top-up: it first clears the ${formatKsh(Number(again[g.loan_id].settled_amount))} still owed on that loan.`
+                      : 'repeat loan; the earlier one is repaid.'}{' '}
+                    Confirm with the same details as last time.
+                  </p>
+                )}
                 {g.status === 'asked' && (
                   <p className="mt-2 mb-0 text-[11.5px] text-muted-foreground">
                     Read the form first. As guarantor you may have to repay the outstanding balance if they default and the lender has given them notice.
@@ -106,7 +143,17 @@ export default function GuaranteeRequests({ employeeNumber }: { employeeNumber: 
                   </Button>
                   {g.status === 'asked' && (
                     <>
-                      <Button disabled={!v} onClick={() => setOpen({ loanId: g.loan_id, mode: 'sign' })} icon={<PenLine className="w-3.5 h-3.5" />}>
+                      {again[g.loan_id] && (
+                        <Button disabled={busy} onClick={() => void confirmAgain(g.loan_id)} icon={<ShieldCheck className="w-3.5 h-3.5" />}>
+                          Confirm again
+                        </Button>
+                      )}
+                      <Button
+                        variant={again[g.loan_id] ? 'secondary' : undefined}
+                        disabled={!v}
+                        onClick={() => setOpen({ loanId: g.loan_id, mode: 'sign' })}
+                        icon={<PenLine className="w-3.5 h-3.5" />}
+                      >
                         Sign as guarantor
                       </Button>
                       <Button variant="ghost" onClick={() => setOpen({ loanId: g.loan_id, mode: 'decline' })} icon={<X className="w-3.5 h-3.5" />}>

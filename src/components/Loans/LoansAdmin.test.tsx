@@ -425,6 +425,23 @@ describe('the loans page', () => {
     expect(within(screen.getByTestId('loan-a1')).getByText(/Waiting for finance to pay it/)).toBeTruthy();
   });
 
+  it('a top-up shows what it clears and pays out, needs one approver, and the loan it settled says so', async () => {
+    mocked.loadAllLoans.mockResolvedValue([
+      { ...base, id: 'r1', employee_number: 'E3', employee_name: 'Mary Akinyi', principal: 30000, status: 'requested' as const, months: 6, repeat_of_loan_id: 'd1', settled_amount: 8000, created_at: '2026-12-01T08:00:00Z' },
+      { ...base, id: 'd1', employee_number: 'E3', employee_name: 'Mary Akinyi', principal: 12000, status: 'repaying' as const, months: 3, monthly_instalment: 4000 },
+      { ...base, id: 'c1', employee_number: 'E4', employee_name: 'Tom Kip', principal: 5000, status: 'completed' as const, settled_by_loan_id: 'x9', settled_at: '2026-11-20T08:00:00Z' },
+    ]);
+    render(<LoansAdmin />);
+    const card = await screen.findByTestId('loan-r1');
+    expect(within(card).getByTestId('repeat-badge-r1').textContent).toBe('Top-up');
+    expect(within(card).getByTestId('repeat-r1').textContent).toMatch(/Top-up of the loan of KSh 12,000 .*: KSh 30,000 less KSh 8,000 still owed today \(settled\) = KSh 22,000 paid out/);
+    fireEvent.click(await within(card).findByRole('button', { name: 'Approve' }));
+    expect(within(screen.getByRole('dialog')).getByText(/A repeat loan needs one approval/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByText('Closed (1)'));
+    expect(within(screen.getByTestId('loan-c1')).getByTestId('settled-c1').textContent).toMatch(/Settled .* by a top-up/);
+  });
+
   it('shows a repaying loan’s schedule and balance', async () => {
     render(<LoansAdmin />);
     await screen.findByTestId('loan-r1');

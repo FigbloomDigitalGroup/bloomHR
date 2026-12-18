@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { HandCoins, Lock } from 'lucide-react';
+import { HandCoins, Lock, RefreshCw } from 'lucide-react';
 import { Button, Card, EmptyState, PageHeader } from '../UI';
 import LoanSchedule, { LoanBalance, LoanStatusPill } from './LoanSchedule';
 import LoanFormPanel from './LoanFormPanel';
@@ -13,13 +13,16 @@ import {
   currentPeriod,
   formatKsh,
   interestMethodLabel,
+  loanPaidOut,
   loanSchedule,
   rateText,
   maxLoanFor,
   maxMonthsFor,
   periodLabel,
+  repeatLoanOption,
   scheduleTotals,
   termRateFor,
+  topUpMaths,
   validateLoanRequest,
   type LoanProduct,
   type LoanRequestInput,
@@ -52,7 +55,7 @@ const EMPTY_DETAILS: LoanApplicationDetails = { residentialAddress: '', otherLoa
 const isRenewal = (loan: LoanWithSchedule, all: LoanWithSchedule[]) =>
   all.some((o) => o.id !== loan.id && o.created_at < loan.created_at && ['disbursed', 'repaying', 'completed'].includes(o.status));
 
-const dateText = (value: string | null) =>
+const dateText = (value: string | null | undefined) =>
   value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 
 export default function LoanRequest() {
@@ -80,6 +83,9 @@ export default function LoanRequest() {
   const [payslipNet, setPayslipNet] = useState<number | null>(null);
   const [statedNet, setStatedNet] = useState('');
   const [startPeriod, setStartPeriod] = useState(addMonths(currentPeriod(), 1));
+  // applying again from the last loan (a repeat loan or top-up): the form comes copied from it
+  const [repeatMode, setRepeatMode] = useState(false);
+  const [changeGuarantor, setChangeGuarantor] = useState(false);
 
   const loadMine = useCallback(async (employeeNumber: string) => {
     const mine = await loadMyLoans(employeeNumber);
@@ -168,6 +174,13 @@ export default function LoanRequest() {
   const preview = useMemo(() => loanSchedule(amount, rate, form.months, method, firstMonth), [amount, rate, form.months, method, firstMonth]);
   const totals = scheduleTotals(preview);
   const waiting = loans.some((l) => l.status === 'requested');
+  const repeat = repeatLoanOption(loans, settings);
+  const lastGuarantor = repeat.loan && guarantors[repeat.loan.id]?.status === 'signed' ? guarantors[repeat.loan.id] : null;
+  const sameGuarantor = repeatMode && !changeGuarantor && !!lastGuarantor && guarantor === lastGuarantor.employee_number;
+  const topUp = repeatMode ? topUpMaths(amount, totals, repeat.outstanding) : null;
+  if (topUp && repeat.outstanding > 0 && amount > 0 && !errors.amount && topUp.payout <= 0) {
+    errors.amount = `Borrow more than ${formatKsh(repeat.outstanding)}: that balance on your current loan is cleared first.`;
+  }
 
   const blocked = !employee
     ? 'Your login is not linked to an employee record, so you cannot apply for a loan. Ask HR to check your work email.'
@@ -177,7 +190,36 @@ export default function LoanRequest() {
         ? 'Loan applications are closed. Please speak to HR.'
         : waiting
           ? 'You already have a loan request waiting for a decision.'
-          : null;
+          : repeatMode && !repeat.eligible
+            ? repeat.reason
+            : null;
+
+  /** Apply again from the last loan: its details, loan type, purpose and guarantor are copied, to change if need be. */
+  const startRepeat = () => {
+    const last = repeat.loan ? loans.find((l) => l.id === repeat.loan!.id) : null;
+    if (!last || !repeat.eligible) return;
+    setRepeatMode(true);
+    setChangeGuarantor(false);
+    setTriedSubmit(false);
+    setDetails({
+      residentialAddress: last.residential_address ?? '',
+      otherLoanRepayments: last.other_loan_repayments == null ? '' : String(last.other_loan_repayments),
+      disbursementAccount: last.disbursement_account ?? '',
+    });
+    if (!fixedTerms && last.product_id && products.some((p) => p.id === last.product_id)) setProductId(last.product_id);
+    setForm((f) => ({ ...f, amount: '', reason: last.reason ?? '' }));
+    const g = guarantors[last.id];
+    setGuarantorPick(g?.status === 'signed' && choices.some((c) => c.employee_number === g.employee_number) ? g.employee_number : '');
+    document.getElementById('loan-apply')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  const stopRepeat = () => {
+    setRepeatMode(false);
+    setChangeGuarantor(false);
+    setDetails(EMPTY_DETAILS);
+    setGuarantorPick('');
+    setForm((f) => ({ ...f, amount: '', reason: '' }));
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -185,8 +227,17 @@ export default function LoanRequest() {
     if (blocked || !employee || Object.keys(errors).length > 0) return;
     setSaving(true);
     try {
-      const loanId = await requestLoan(employee, { productId: productId || null, amount, months: form.months, reason: form.reason, details, startPeriod, statedNetPay: askNet ? netPay : null });
-      toast.success('Your loan request was sent for approval');
+      const loanId = await requestLoan(employee, {
+        productId: productId || null,
+        amount,
+        months: form.months,
+        reason: form.reason,
+        details,
+        startPeriod,
+        statedNetPay: askNet ? netPay : null,
+        ...(repeatMode && repeat.loan ? { repeatOf: repeat.loan.id } : {}),
+      });
+      toast.success(repeatMode ? `Your ${repeat.topUp ? 'top-up' : 'repeat loan'} request was sent for approval` : 'Your loan request was sent for approval');
       if (guarantor) {
         // the request is in either way; a guarantor not asked can be chosen again on the loan
         await setGuarantor(loanId, guarantor).catch((error) => toast.error((error as Error).message || 'Your guarantor was not asked. Choose them again on the loan.'));
@@ -199,6 +250,8 @@ export default function LoanRequest() {
       setGuarantorPick('');
       setWitnessPick('');
       setTriedSubmit(false);
+      setRepeatMode(false);
+      setChangeGuarantor(false);
       await refresh(employee);
     } catch (error) {
       console.error('Error requesting a loan:', error);
@@ -238,12 +291,51 @@ export default function LoanRequest() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <Card>
-          <h2 className="text-[15px] font-bold text-ink mb-3">Apply for a loan</h2>
+          <h2 id="loan-apply" className="text-[15px] font-bold text-ink mb-3">
+            {repeatMode ? (repeat.topUp ? 'Top up your loan' : 'Apply again') : 'Apply for a loan'}
+          </h2>
+
+          {!loading && repeat.loan && !repeatMode && !waiting && (
+            <div className="mb-4 p-3 rounded-tile border border-border bg-secondary text-[12px]" data-testid="repeat-loan-offer">
+              <p className="m-0 text-ink">
+                {repeat.topUp ? (
+                  <>
+                    <strong>Top up your loan of {formatKsh(repeat.loan.principal)}.</strong> {formatKsh(repeat.outstanding)} is still owed on it: a new loan clears that
+                    first and pays you the rest.
+                  </>
+                ) : (
+                  <>
+                    <strong>Apply again.</strong> Your loan of {formatKsh(repeat.loan.principal)} is repaid.
+                  </>
+                )}{' '}
+                Your details and guarantor are copied from it: choose the amount and months, and change anything that changed.
+              </p>
+              {repeat.eligible ? (
+                <Button className="mt-2" variant="secondary" onClick={startRepeat} icon={<RefreshCw className="w-3.5 h-3.5" />}>
+                  {repeat.topUp ? 'Top up' : 'Apply again'}
+                </Button>
+              ) : (
+                <p className="mt-2 mb-0 text-muted-foreground" data-testid="repeat-loan-reason">
+                  {repeat.reason}
+                </p>
+              )}
+            </div>
+          )}
 
           {loading ? (
             <LoaderBlock label="Loading" compact />
           ) : (
             <form onSubmit={submit} noValidate className="space-y-4">
+              {repeatMode && repeat.loan && (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-tile bg-brand/5 text-[12px] text-ink" data-testid="repeat-loan-mode">
+                  <span>
+                    {repeat.topUp ? 'Top-up' : 'Repeat'} of your loan of {formatKsh(repeat.loan.principal)} from {dateText(repeat.loan.created_at)}. One approver decides it.
+                  </span>
+                  <Button variant="ghost" onClick={stopRepeat}>
+                    Apply for a new loan instead
+                  </Button>
+                </div>
+              )}
               {blocked && (
                 <div className="flex gap-2 p-3 rounded-tile bg-orange-tint text-[12px] text-status-danger" role="status">
                   <Lock className="w-4 h-4 shrink-0 mt-0.5" />
@@ -391,7 +483,9 @@ export default function LoanRequest() {
               )}
 
               <fieldset className="space-y-3">
-                <legend className="text-[12px] font-semibold text-ink mb-1">For the loan form</legend>
+                <legend className="text-[12px] font-semibold text-ink mb-1">
+                  {repeatMode ? 'For the loan form (copied from your last loan: change anything that changed)' : 'For the loan form'}
+                </legend>
                 <div>
                   <label htmlFor="loan-address" className="block text-[12px] text-ink mb-1">
                     Where you live (residential address)
@@ -443,15 +537,28 @@ export default function LoanRequest() {
                   <label htmlFor="loan-guarantor" className="block text-[12px] text-ink mb-1">
                     Guarantor (a colleague at the company){guarantorNeeded ? '' : ', optional'}
                   </label>
-                  <select id="loan-guarantor" value={guarantor} onChange={(e) => setGuarantorPick(e.target.value)} disabled={!!blocked} className={inputClass}>
-                    <option value="">Choose a colleague…</option>
-                    {choices.map((c) => (
-                      <option key={c.employee_number} value={c.employee_number}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="mt-1 mb-0 text-[11.5px] text-muted-foreground">They are asked to read the loan’s terms and sign as guarantor in their staff portal.</p>
+                  {sameGuarantor && lastGuarantor ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-tile border border-border text-[12.5px]" data-testid="same-guarantor">
+                      <span>
+                        <strong>{lastGuarantor.guarantor_name}</strong>, as last time. They confirm in one tap.
+                      </span>
+                      <Button variant="ghost" onClick={() => setChangeGuarantor(true)} disabled={!!blocked}>
+                        Change
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <select id="loan-guarantor" value={guarantor} onChange={(e) => setGuarantorPick(e.target.value)} disabled={!!blocked} className={inputClass}>
+                        <option value="">Choose a colleague…</option>
+                        {choices.map((c) => (
+                          <option key={c.employee_number} value={c.employee_number}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 mb-0 text-[11.5px] text-muted-foreground">They are asked to read the loan’s terms and sign as guarantor in their staff portal.</p>
+                    </>
+                  )}
                   {showError('guarantor')}
                 </div>
                 <div>
@@ -498,11 +605,29 @@ export default function LoanRequest() {
                     {rateText(rate, method)}, {interestMethodLabel(method).toLowerCase()}. If approved, repayments come off your{' '}
                     {periodLabel(firstMonth)} pay. HR confirms the start month.
                   </p>
+                  {topUp && repeat.outstanding > 0 && (
+                    <table className="mt-2 w-full text-[12px]" data-testid="topup-maths">
+                      <tbody>
+                        <tr>
+                          <td className="text-muted-foreground">New loan</td>
+                          <td className="text-right text-ink">{formatKsh(totals.paidOut)}</td>
+                        </tr>
+                        <tr>
+                          <td className="text-muted-foreground">Less the balance of your current loan (cleared, its deductions stop)</td>
+                          <td className="text-right text-ink">− {formatKsh(topUp.settled)}</td>
+                        </tr>
+                        <tr className="font-bold">
+                          <td className="text-ink">You receive</td>
+                          <td className="text-right text-ink">{formatKsh(Math.max(0, topUp.payout))}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               )}
 
               <Button type="submit" disabled={!!blocked || saving} icon={<HandCoins className="w-4 h-4" />} className="w-full sm:w-auto justify-center">
-                {saving ? 'Sending...' : 'Send request'}
+                {saving ? 'Sending...' : repeatMode ? (repeat.topUp ? 'Send top-up request' : 'Send repeat loan request') : 'Send request'}
               </Button>
             </form>
           )}
@@ -523,6 +648,7 @@ export default function LoanRequest() {
                       <div className="min-w-0">
                         <div className="text-[15px] font-bold text-ink">{formatKsh(l.principal)}</div>
                         <div className="text-[11.5px] text-muted-foreground">
+                          {l.repeat_of_loan_id ? (Number(l.settled_amount) > 0 ? 'Top-up · ' : 'Repeat loan · ') : ''}
                           {l.product_name || 'Staff loan'} · {l.months} months at {l.annual_rate}% · asked {dateText(l.created_at)}
                         </div>
                       </div>
@@ -534,7 +660,19 @@ export default function LoanRequest() {
                         {periodLabel(addMonths(l.start_period, l.months - 1))}.
                       </p>
                     )}
-                    {['disbursed', 'repaying', 'completed'].includes(l.status) && <LoanBalance schedule={l.schedule} repayments={l.repayments} />}
+                    {l.repeat_of_loan_id && Number(l.settled_amount) > 0 && !['rejected', 'cancelled'].includes(l.status) && (
+                      <p className="text-[12px] text-ink mb-2" data-testid={`topup-${l.id}`}>
+                        Clears {formatKsh(Number(l.settled_amount))} still owed on your earlier loan{l.status === 'requested' ? ' (as it stands today)' : ''}; you receive{' '}
+                        <strong>{formatKsh(loanPaidOut(l))}</strong>.
+                      </p>
+                    )}
+                    {l.settled_by_loan_id ? (
+                      <p className="text-[12px] text-muted-foreground mb-2" data-testid={`settled-${l.id}`}>
+                        Settled by your top-up {dateText(l.settled_at)}: its balance came off the new loan, and its deductions stopped.
+                      </p>
+                    ) : (
+                      ['disbursed', 'repaying', 'completed'].includes(l.status) && <LoanBalance schedule={l.schedule} repayments={l.repayments} />
+                    )}
                     {l.status === 'rejected' && (
                       <p className="mt-2 text-[12px] text-status-danger">
                         <strong>Reason:</strong> {l.decision_comment || 'No reason given.'}
@@ -558,7 +696,17 @@ export default function LoanRequest() {
                           Withdraw request
                         </Button>
                       )}
+                      {repeat.loan?.id === l.id && repeat.eligible && !repeatMode && (
+                        <Button variant="secondary" onClick={startRepeat} icon={<RefreshCw className="w-3.5 h-3.5" />}>
+                          {repeat.topUp ? 'Top up' : 'Apply again'}
+                        </Button>
+                      )}
                     </div>
+                    {repeat.loan?.id === l.id && !repeat.eligible && repeat.reason && !waiting && (
+                      <p className="mt-2 mb-0 text-[11.5px] text-muted-foreground" data-testid={`topup-reason-${l.id}`}>
+                        {repeat.reason}
+                      </p>
+                    )}
                     {openSchedule === l.id && (
                       <div className="mt-3">
                         <LoanSchedule schedule={l.schedule} repayments={l.repayments} />
@@ -569,7 +717,7 @@ export default function LoanRequest() {
                       form={forms[l.id]}
                       mode="staff"
                       schedule={l.schedule}
-                      renewal={isRenewal(l, loans)}
+                      renewal={!!l.repeat_of_loan_id || isRenewal(l, loans)}
                       guarantor={guarantors[l.id]}
                       witness={witnesses[l.id]}
                       onChanged={() => refresh(employee)}

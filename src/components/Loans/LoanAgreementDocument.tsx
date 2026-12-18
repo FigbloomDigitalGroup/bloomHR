@@ -1,5 +1,5 @@
 import { forwardRef, type CSSProperties, type ReactNode } from 'react';
-import { formatKsh, interestMethodLabel, rateText, type LoanInstalment } from '../../lib/loans';
+import { formatKsh, interestMethodLabel, loanPaidOut, rateText, type LoanInstalment } from '../../lib/loans';
 import { CHECKLIST, employmentBox, formDate, keyFacts, loanReference, type LoanForm, type LoanGuarantor, type LoanWitness } from '../../lib/loanForm';
 import type { LoanFormContext } from '../../lib/loanFormApi';
 import type { EmployeeLoan } from '../../lib/loansApi';
@@ -68,6 +68,7 @@ const LoanAgreementDocument = forwardRef<HTMLDivElement, LoanAgreementDocumentPr
   const facts = keyFacts(loan, schedule);
   const approved = ['approved', 'disbursed', 'repaying', 'completed'].includes(loan.status);
   const upfront = loan.interest_method === 'upfront';
+  const settled = Number(loan.settled_amount) || 0;
   const late = settings.late_charge_percent;
   const box = employmentBox(borrower.employmentType);
   const reference = loanReference(loan.id);
@@ -115,9 +116,26 @@ const LoanAgreementDocument = forwardRef<HTMLDivElement, LoanAgreementDocumentPr
             <td style={cell}>
               Application Status: <Box on={!renewal}>New</Box>
               <Box on={renewal}>Renewal</Box>
-              <Box on={false}>Other</Box>
+              <Box on={!!loan.repeat_of_loan_id && settled > 0}>Other: top-up</Box>
             </td>
           </tr>
+          {loan.repeat_of_loan_id && (
+            <tr data-testid="loan-agreement-repeat">
+              <td style={cell} colSpan={2}>
+                {settled > 0 ? (
+                  <>
+                    <strong>Top-up loan.</strong> This loan settles the borrower’s earlier loan, reference {loanReference(loan.repeat_of_loan_id)}: its outstanding balance
+                    of {formatKsh(settled)} is cleared from this loan and the earlier loan is closed. Net amount paid out to the borrower: {formatKsh(loanPaidOut(loan))}
+                    {upfront ? ' (after the interest taken up front)' : ''}.
+                  </>
+                ) : (
+                  <>
+                    <strong>Repeat loan</strong> following the borrower’s earlier loan, reference {loanReference(loan.repeat_of_loan_id)}, which is fully repaid.
+                  </>
+                )}
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
 

@@ -115,6 +115,25 @@ function AffordabilityLine({ a }: { a: LoanAffordability }) {
   );
 }
 
+/** A repeat loan or top-up: the earlier loan, the balance it clears, and what is paid out. */
+function RepeatLine({ loan, previous }: { loan: EmployeeLoan; previous?: EmployeeLoan }) {
+  const settled = Number(loan.settled_amount) || 0;
+  const earlier = previous ? `the loan of ${formatKsh(previous.principal)} from ${dateText(previous.created_at)}` : 'an earlier loan';
+  return (
+    <p className="mt-1.5 mb-0 text-[12px] text-ink" data-testid={`repeat-${loan.id}`}>
+      {settled > 0 ? (
+        <>
+          Top-up of {earlier}: {formatKsh(loan.principal)} less {formatKsh(settled)} still owed{loan.status === 'requested' ? ' today' : ''} (settled) ={' '}
+          <strong>{formatKsh(loanPaidOut(loan))} paid out</strong>
+          {loan.interest_method === 'upfront' ? ', after the interest taken up front' : ''}.
+        </>
+      ) : (
+        <>Repeat of {earlier}, which is fully repaid: nothing to settle.</>
+      )}
+    </p>
+  );
+}
+
 export default function LoansAdmin() {
   const { hasAnyPermission, loading: permissionsLoading } = usePermissions();
   // Staff loans or Payroll (administrators hold every module)
@@ -430,6 +449,11 @@ export default function LoansAdmin() {
                       <div className="text-[11.5px] text-muted-foreground">
                         {loan.employee_number} · {loan.product_name || 'Staff loan'} · asked {dateText(loan.created_at)}
                       </div>
+                      {loan.repeat_of_loan_id && (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-brand/10 text-[11px] font-semibold text-ink" data-testid={`repeat-badge-${loan.id}`}>
+                          {Number(loan.settled_amount) > 0 ? 'Top-up' : 'Repeat loan'}
+                        </span>
+                      )}
                     </div>
                     <div className="text-right">
                       <div className="text-[15px] font-bold text-ink">{formatKsh(loan.principal)}</div>
@@ -447,10 +471,11 @@ export default function LoansAdmin() {
                     {loan.monthly_instalment !== null && !['rejected', 'cancelled'].includes(loan.status) && (
                       <span className="text-[11.5px] text-muted-foreground">
                         {formatKsh(loan.monthly_instalment)} a month from {periodLabel(loan.start_period)} · {formatKsh(loan.total_interest ?? 0)} interest
-                        {loan.interest_method === 'upfront' ? ` · pays out ${formatKsh(loanPaidOut(loan))}` : ''}
+                        {loan.interest_method === 'upfront' || Number(loan.settled_amount) > 0 ? ` · pays out ${formatKsh(loanPaidOut(loan))}` : ''}
                       </span>
                     )}
                   </div>
+                  {loan.repeat_of_loan_id && <RepeatLine loan={loan} previous={loans.find((o) => o.id === loan.repeat_of_loan_id)} />}
 
                   {loan.status === 'requested' && chains[loan.id] && (
                     <div className="mt-2">
@@ -471,10 +496,16 @@ export default function LoansAdmin() {
                     </p>
                   )}
 
-                  {['disbursed', 'repaying', 'completed'].includes(loan.status) && (
-                    <div className="mt-3">
-                      <LoanBalance schedule={schedules[loan.id] ?? []} repayments={repayments[loan.id] ?? []} />
-                    </div>
+                  {loan.settled_by_loan_id ? (
+                    <p className="mt-2 mb-0 text-[12px] text-muted-foreground" data-testid={`settled-${loan.id}`}>
+                      Settled {dateText(loan.settled_at ?? null)} by a top-up: its balance came off the new loan's payout, and payroll stopped its deductions.
+                    </p>
+                  ) : (
+                    ['disbursed', 'repaying', 'completed'].includes(loan.status) && (
+                      <div className="mt-3">
+                        <LoanBalance schedule={schedules[loan.id] ?? []} repayments={repayments[loan.id] ?? []} />
+                      </div>
+                    )
                   )}
 
                   <div className="mt-auto pt-3 flex flex-wrap gap-2">
@@ -521,9 +552,12 @@ export default function LoansAdmin() {
                     form={forms[loan.id]}
                     mode="hr"
                     schedule={schedules[loan.id]}
-                    renewal={loans.some(
-                      (o) => o.id !== loan.id && o.employee_number === loan.employee_number && o.created_at < loan.created_at && ['disbursed', 'repaying', 'completed'].includes(o.status)
-                    )}
+                    renewal={
+                      !!loan.repeat_of_loan_id ||
+                      loans.some(
+                        (o) => o.id !== loan.id && o.employee_number === loan.employee_number && o.created_at < loan.created_at && ['disbursed', 'repaying', 'completed'].includes(o.status)
+                      )
+                    }
                     myUserId={myUserId}
                     guarantor={guarantors[loan.id]}
                     witness={witnesses[loan.id]}
@@ -549,6 +583,15 @@ export default function LoansAdmin() {
               })()}
               ).
             </p>
+            {approving.repeat_of_loan_id && (
+              <div className="mb-3 p-2 rounded-tile bg-secondary">
+                <RepeatLine loan={approving} previous={loans.find((o) => o.id === approving.repeat_of_loan_id)} />
+                <p className="mt-1 mb-0 text-[11.5px] text-muted-foreground">
+                  A repeat loan needs one approval (the last step of your loan approvals). The balance still owed is worked out again as you approve, and the earlier
+                  loan is closed: payroll stops its deductions.
+                </p>
+              </div>
+            )}
             {affordability[approving.id] && (
               <div className="mb-3">
                 <AffordabilityLine a={affordability[approving.id]} />
