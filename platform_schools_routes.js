@@ -6,8 +6,9 @@
 // then a row in platform_admins; no company needed), then for their console role's permission. Schools' own database
 // never sees the caller: it trusts the shared secret, so the permission check here is the only one.
 //
-// Settings: SCHOOLS_PLATFORM_URL (Schools' Supabase URL) and SCHOOLS_PLATFORM_SECRET (the same value as Schools'
-// PLATFORM_CONSOLE_SECRET). Either unset: 503 schools_not_connected, which the console shows as "not connected yet".
+// Settings: SCHOOLS_PLATFORM_URL (Schools' Supabase URL, or the new Schools API's full endpoint
+// https://sms-api.figbloom.org/v1/internal/platform-schools; see schoolsEndpoint()) and SCHOOLS_PLATFORM_SECRET (the
+// same value as Schools' PLATFORM_CONSOLE_SECRET). Either unset: 503 schools_not_connected, which the console shows as "not connected yet".
 // The secret only ever goes into the x-platform-secret header: it is never logged nor sent back.
 //
 // Errors are { error: { code, message } }, as Schools' own.
@@ -32,9 +33,29 @@ class SchoolsError extends Error {
 
 const AUTH_CODES = { 401: "unauthorized", 403: "forbidden", 500: "server_error" };
 
-/** Schools' address and secret, or 503 schools_not_connected. */
+export const SUPABASE_FUNCTION_PATH = "/functions/v1/platform-schools";
+
+/**
+ * Where to send the call. SCHOOLS_PLATFORM_URL is either
+ *   - a bare origin (the old Supabase project or schools-db): the edge function path is added, as before; or
+ *   - a full endpoint with its own path, e.g. https://sms-api.figbloom.org/v1/internal/platform-schools (the new
+ *     Schools API, same contract): used exactly as given.
+ */
+export function schoolsEndpoint(raw) {
+  const url = String(raw || "").trim().replace(/\/+$/, "");
+  if (!url) return "";
+  let path;
+  try {
+    path = new URL(url).pathname.replace(/\/+$/, "");
+  } catch {
+    return `${url}${SUPABASE_FUNCTION_PATH}`;
+  }
+  return path ? url : `${url}${SUPABASE_FUNCTION_PATH}`;
+}
+
+/** Schools' endpoint and secret, or 503 schools_not_connected. */
 function schoolsSettings() {
-  const url = String(process.env.SCHOOLS_PLATFORM_URL || "").trim().replace(/\/+$/, "");
+  const url = schoolsEndpoint(process.env.SCHOOLS_PLATFORM_URL);
   const secret = String(process.env.SCHOOLS_PLATFORM_SECRET || "").trim();
   if (!url || !secret) throw new SchoolsError(503, "schools_not_connected", "Figbloom Schools isn't connected yet.");
   return { url, secret };
@@ -53,7 +74,7 @@ export async function callSchools(body, timeoutMs) {
   let response;
   let payload;
   try {
-    response = await fetch(`${url}/functions/v1/platform-schools`, {
+    response = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", "x-platform-secret": secret },
       body: JSON.stringify(body),

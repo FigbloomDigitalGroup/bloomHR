@@ -198,6 +198,24 @@ describe('GET /api/platform/schools', () => {
   });
 
   it.each([
+    ['/v1/internal/platform-schools'],
+    ['/v1/internal/platform-schools/'],
+  ])('uses SCHOOLS_PLATFORM_URL as given when it has its own path (the new Schools API: %s)', async (path) => {
+    process.env.SCHOOLS_PLATFORM_URL = `${schoolsUrl}${path}`;
+    const { status } = await read(await list('view'));
+    expect(status).toBe(200);
+    expect(schools.calls).toHaveLength(1);
+    expect(schools.calls[0].path).toBe('/v1/internal/platform-schools');
+    expect(schools.calls[0].headers['x-platform-secret']).toBe(SECRET);
+  });
+
+  it('sends suspend and reactivate to the new Schools API endpoint too', async () => {
+    process.env.SCHOOLS_PLATFORM_URL = `${schoolsUrl}/v1/internal/platform-schools`;
+    expect((await read(await setStatus('adm', { status: 'suspended', reason: 'Unpaid invoice' }))).status).toBe(200);
+    expect(schools.calls.map((c) => c.path)).toEqual(['/v1/internal/platform-schools']);
+  });
+
+  it.each([
     ['SCHOOLS_PLATFORM_URL'],
     ['SCHOOLS_PLATFORM_SECRET'],
   ])('is 503 schools_not_connected when %s is unset, without calling Schools', async (name) => {
