@@ -13,6 +13,7 @@ import CasualPayRuns from './CasualPayRuns';
 import { casualRateShortfall } from '../../lib/minimumWage';
 import { useMinimumWages } from '../../hooks/useMinimumWages';
 import { LoaderBlock } from '../UI/FigbloomLoader';
+import { labelWithCount } from '../../lib/loadedFigures';
 
 // Casual workers: people paid by the day who are not on the monthly payroll. Payroll and HR register them; their
 // supervisor and payroll record the days they work; payroll pays them in pay runs and downloads the payout files.
@@ -80,6 +81,8 @@ export default function CasualWorkers() {
   const [alerts, setAlerts] = useState<LimitAlert[]>([]);
   const [limit, setLimit] = useState(30);
   const [loading, setLoading] = useState(true);
+  // the figures are known once a load has worked; a refresh keeps the old ones
+  const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState('');
   const [showFinished, setShowFinished] = useState(false);
   const [editing, setEditing] = useState<CasualWorker | null | 'new'>(null);
@@ -98,6 +101,7 @@ export default function CasualWorkers() {
   const reload = useCallback(async () => {
     try {
       setCasuals(await loadCasuals());
+      setLoaded(true);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -122,7 +126,7 @@ export default function CasualWorkers() {
   const wages = useMinimumWages(today());
 
   const tabs = [
-    { id: 'casuals', label: `Casual workers (${current.length})` },
+    { id: 'casuals', label: labelWithCount(loaded, 'Casual workers', current.length) },
     { id: 'days', label: 'Days worked' },
     ...(canPay ? [{ id: 'pay', label: 'Pay runs' }] : []),
   ];

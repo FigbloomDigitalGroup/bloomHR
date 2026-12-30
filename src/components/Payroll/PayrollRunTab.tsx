@@ -330,7 +330,7 @@ function PayBreakdown({ record }: { record: any }) {
         </div>
         {reimbursementItemsOf(record).length > 0 && (
           <>
-            {line("Gross pay (after deductions)", afterDeductionsOf(record))}
+            {line("Pay after deductions", afterDeductionsOf(record))}
             {reimbursementItemsOf(record).map((l, i) => (
               <React.Fragment key={`reimbursement-${l.name}-${i}`}>{line(`${l.name} (not taxed)`, l.amount, "text-status-success")}</React.Fragment>
             ))}
@@ -565,7 +565,7 @@ export default function PayrollRunTab({
   const reimbursementNames = reimbursementNamesFor(reimbursementTypes.map((t) => t.name), finalFilteredRecords);
   const typeNamed = new Map(reimbursementTypes.map((t) => [t.name, t]));
   const columnTotals = runTotalsByCurrency(finalFilteredRecords, statutory, reimbursementNames);
-  // employee, basic pay, the deductions, other deductions, gross pay, the reimbursements (+ "Column"), net pay, actions
+  // employee, basic pay, the deductions, other deductions, pay after deductions, the reimbursements (+ "Column"), net pay, actions
   const columnCount = 6 + statutory.length + reimbursementNames.length + (reimbursements ? 1 : 0);
   const th = "px-3 py-2.5 text-right whitespace-nowrap";
   const td = "px-3 py-3 text-right whitespace-nowrap";
@@ -831,7 +831,7 @@ export default function PayrollRunTab({
                         <th key={c.key} className={th}>{c.label}</th>
                       ))}
                       <th className={th}>Other deductions</th>
-                      <th className={th} title="Basic pay less deductions">Gross pay</th>
+                      <th className={th} title="Basic pay less all deductions, before any reimbursements">Pay after deductions</th>
                       {reimbursementNames.map((name) => {
                         const type = typeNamed.get(name);
                         return (

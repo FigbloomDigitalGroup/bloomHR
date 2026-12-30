@@ -42,7 +42,7 @@ describe('the statutory returns', () => {
 const inFinanceNames = (columns: readonly string[]) => {
   const renamed = columns.map((c) => (c === 'Basic' ? 'Basic salary' : c === 'Gross pay' ? 'Basic pay' : c));
   const at = renamed.indexOf('Net pay');
-  return [...renamed.slice(0, at), 'Gross pay', ...renamed.slice(at)];
+  return [...renamed.slice(0, at), 'Pay after deductions', ...renamed.slice(at)];
 };
 
 describe('the payroll register', () => {

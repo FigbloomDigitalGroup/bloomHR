@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
 vi.mock('../../lib/loansApi', () => ({
@@ -599,5 +599,27 @@ describe('loan settings', () => {
         active: true,
       }),
     );
+  });
+});
+
+describe('before the loans have loaded', () => {
+  it('shows no counts or sums, then the real ones', async () => {
+    let finish: (loans: typeof LOANS) => void = () => undefined;
+    mocked.loadAllLoans.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<LoansAdmin />);
+    expect(screen.getByRole('button', { name: 'Requests' })).toBeTruthy();
+    expect(screen.getAllByText('–').length).toBe(3);
+    expect(screen.queryByText(/^KSh 0/)).toBeNull();
+    finish(LOANS);
+    expect(await screen.findByRole('button', { name: /^Requests \(\d+\)$/ })).toBeTruthy();
+    expect(screen.queryByText('–')).toBeNull();
+  });
+
+  it('a load that fails is not shown as zero', async () => {
+    mocked.loadAllLoans.mockRejectedValue(new Error('offline'));
+    render(<LoansAdmin />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole('button', { name: 'Requests' })).toBeTruthy();
+    expect(screen.getAllByText('–').length).toBe(3);
   });
 });

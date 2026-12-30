@@ -55,11 +55,11 @@ describe('PayrollRunTab', () => {
     expect(screen.getAllByText('Housing levy').every((el) => el.closest('th'))).toBe(true);
   });
 
-  it("shows each deduction in its own column, in finance's names: basic pay, gross pay after deductions, net pay", () => {
+  it("shows each deduction in its own column, in finance's names: basic pay, pay after deductions, net pay", () => {
     render(<PayrollRunTab {...props()} />);
     const table = screen.getByRole('table');
     const headers = within(table).getAllByRole('columnheader').map((th) => th.textContent?.trim());
-    expect(headers).toEqual(['Employee', 'Basic pay', 'PAYE', 'NSSF', 'SHIF', 'Housing levy', 'Other deductions', 'Gross pay', 'Net pay', 'Actions']);
+    expect(headers).toEqual(['Employee', 'Basic pay', 'PAYE', 'NSSF', 'SHIF', 'Housing levy', 'Other deductions', 'Pay after deductions', 'Net pay', 'Actions']);
     const row = within(table).getAllByRole('row')[1];
     expect(within(row).getAllByRole('cell').slice(1, 9).map((td) => td.textContent)).toEqual([
       'KSh 80,000', 'KSh 12,000', 'KSh 2,160', 'KSh 2,200', 'KSh 1,200', 'KSh 0', 'KSh 62,440', 'KSh 62,440',
@@ -181,11 +181,11 @@ describe('PayrollRunTab reimbursements', () => {
     columns: types, canEdit: () => true, onSet: vi.fn(async () => true), onAddColumn: vi.fn(async () => true), onRemoveColumn: vi.fn(), ...over,
   });
 
-  it('adds a column per reimbursement after gross pay: net pay = gross pay + reimbursements', () => {
+  it('adds a column per reimbursement after the pay after deductions: net pay = that + reimbursements', () => {
     render(<PayrollRunTab {...props()} finalFilteredRecords={[paid]} currentItems={[paid]} reimbursements={reimbursements()} />);
     const table = screen.getByRole('table');
     const headers = within(table).getAllByRole('columnheader').map((th) => th.textContent?.trim());
-    expect(headers.slice(7, 11)).toEqual(['Gross pay', 'Per diem', 'Mileage', 'Column']);
+    expect(headers.slice(7, 11)).toEqual(['Pay after deductions', 'Per diem', 'Mileage', 'Column']);
     expect((screen.getByLabelText('Mileage for Amina Wanjiru') as HTMLInputElement).value).toBe('1500');
     expect((screen.getByLabelText('Per diem for Amina Wanjiru') as HTMLInputElement).value).toBe('');
     const total = within(table).getAllByRole('row').at(-1) as HTMLElement;

@@ -33,7 +33,7 @@ describe('the register', () => {
     const ug = groups[1];
     expect(ug.columns).toEqual(expect.arrayContaining(UGANDA_REGISTER_COLUMNS.filter((c) => c !== 'Basic' && c !== 'Gross pay')));
     const at = (col: string) => ug.lines[0].amounts[ug.columns.indexOf(col) - 3];
-    expect([at('Basic pay'), at('PAYE'), at('NSSF'), at('LST'), at('Other deductions'), at('Gross pay'), at('Net pay'), at('NSSF (employer)')]).toEqual([
+    expect([at('Basic pay'), at('PAYE'), at('NSSF'), at('LST'), at('Other deductions'), at('Pay after deductions'), at('Net pay'), at('NSSF (employer)')]).toEqual([
       1500000, 330750, 75000, 25000, 0, 1069250, 1069250, 150000,
     ]);
   });

@@ -34,7 +34,7 @@ describe('payroll register PDF', () => {
     const { columns, lines, totals } = registerFigures(paid);
     expect(columns).toEqual([
       'No.', 'Employee', 'Department', 'Basic salary', 'Allowances', 'Overtime', 'Leave deduction', 'Basic pay', 'PAYE', 'SHIF', 'NSSF',
-      'Housing levy', 'Other deductions', 'Gross pay', 'Per diem', 'Mileage', 'Net pay', 'NITA levy (employer)',
+      'Housing levy', 'Other deductions', 'Pay after deductions', 'Per diem', 'Mileage', 'Net pay', 'NITA levy (employer)',
     ]);
     expect(lines[0].number).toBe('MCL-000001');
     // gross pay (after deductions) + per diem + mileage = net pay
