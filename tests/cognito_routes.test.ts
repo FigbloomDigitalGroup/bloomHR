@@ -27,10 +27,16 @@ const calls: Row[] = [];
 let answer: Row | null = null;
 let tokenOk = true;
 let retireFails = false;
+let invited = false;
 const store = {
   signIn: async (a: Row) => {
     calls.push({ call: 'signIn', ...a });
     return answer;
+  },
+  admitInvited: async (email: string) => {
+    calls.push({ call: 'admitInvited', email });
+    if (invited) answer = { outcome: 'linked', user_id: AMINA, newly_linked: true };
+    return invited;
   },
   retirePassword: async (userId: string) => {
     calls.push({ call: 'retirePassword', userId });
@@ -72,6 +78,7 @@ beforeEach(() => {
   answer = { outcome: 'linked', user_id: AMINA, newly_linked: false };
   tokenOk = true;
   retireFails = false;
+  invited = false;
   claims = { sub: 'sub-amina', email: 'amina@acme.example', emailVerified: true };
   Object.assign(env, ENV);
 });
@@ -111,6 +118,34 @@ describe('POST /api/auth/cognito/exchange', () => {
     expect(calls.some((c) => c.call === 'signInToken')).toBe(false);
   });
 
+  it('someone invited who has a Figbloom account but no HR login gets one and is signed in', async () => {
+    answer = { outcome: 'no_account', user_id: null, newly_linked: false };
+    invited = true;
+    const r = await exchange(good());
+    expect(r).toMatchObject({ status: 200, body: { tokenHash: `hash-for-${AMINA}`, firstSignIn: true } });
+    expect(calls.map((c) => c.call)).toEqual(['signIn', 'admitInvited', 'signIn', 'retirePassword', 'signInToken']);
+    expect(calls[1].email).toBe('amina@acme.example');
+  });
+
+  it('no login is made without an invitation, a verified email, or for the staff pool', async () => {
+    const none = { outcome: 'no_account', user_id: null, newly_linked: false };
+    answer = none;
+    expect((await exchange(good())).status).toBe(403);
+    expect(calls.map((c) => c.call)).toEqual(['signIn', 'admitInvited']);
+
+    calls.length = 0;
+    invited = true;
+    claims = { ...claims, emailVerified: false };
+    expect((await exchange(good())).status).toBe(403);
+    claims = { sub: 'sub-amina', email: '', emailVerified: true };
+    expect((await exchange(good())).status).toBe(403);
+    claims = { sub: 'sub-amina', email: 'amina@acme.example', emailVerified: true };
+    expect((await exchange(good('staff'))).status).toBe(403);
+    answer = { outcome: 'email_in_use', user_id: null, newly_linked: false };
+    expect((await exchange(good())).status).toBe(409);
+    expect(calls.every((c) => c.call === 'signIn')).toBe(true);
+  });
+
   it('refuses a login that may not sign in (banned)', async () => {
     tokenOk = false;
     const r = await exchange(good());
@@ -131,6 +166,64 @@ describe('POST /api/auth/cognito/exchange', () => {
     expect((await exchange({ ...good(), code: '' })).status).toBe(400);
     expect((await exchange({ ...good(), codeVerifier: 'short' })).status).toBe(400);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('supabaseIdentityStore.admitInvited: a login only for an open invitation to an active company', () => {
+  type Invitation = { email: string; tenant_id: string; status: string; expires_at: string };
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const open: Invitation = { email: 'Amina_K@acme.example', tenant_id: 't1', status: 'pending', expires_at: soon };
+  const admit = async (invitations: Invitation[], { tenant = 'active', createError = null as Row | null, email = 'amina_k@acme.example' } = {}) => {
+    const created: Row[] = [];
+    const patterns: string[] = [];
+    const db = {
+      from(table: string) {
+        let rows: Row[] = table === 'invitations' ? [...invitations] : [{ id: 't1', status: tenant }];
+        const q = {
+          select: () => q,
+          // stands in for the database's loose match, so the exact comparison is what decides
+          ilike: (_c: string, pattern: string) => (patterns.push(pattern), q),
+          eq: (c: string, v: unknown) => ((rows = rows.filter((r) => r[c] === v)), q),
+          gt: (c: string, v: string) => ((rows = rows.filter((r) => String(r[c]) > v)), q),
+          in: (c: string, v: unknown[]) => ((rows = rows.filter((r) => v.includes(r[c]))), q),
+          limit: () => q,
+          then: (done: (a: Row) => unknown) => Promise.resolve({ data: rows, error: null }).then(done),
+        };
+        return q;
+      },
+      auth: { admin: { createUser: async (u: Row) => (created.push(u), { data: {}, error: createError }) } },
+    };
+    const result = await mod.supabaseIdentityStore(db as never).admitInvited(email);
+    return { result, created, patterns };
+  };
+
+  it('makes a confirmed login with a password nobody knows', async () => {
+    const { result, created, patterns } = await admit([open]);
+    expect(result).toBe(true);
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ email: 'amina_k@acme.example', email_confirm: true });
+    expect(String(created[0].password).length).toBeGreaterThan(30);
+    expect(patterns).toEqual(['amina\\_k@acme.example']);
+  });
+
+  it('makes nothing for an expired, used or someone else\'s invitation, or a suspended company', async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    for (const args of [
+      [[]],
+      [[{ ...open, expires_at: past }]],
+      [[{ ...open, status: 'accepted' }]],
+      [[{ ...open, email: 'aminaXk@acme.example' }]],
+      [[open], { tenant: 'suspended' }],
+    ] as Parameters<typeof admit>[]) {
+      const { result, created } = await admit(...args);
+      expect(result).toBe(false);
+      expect(created).toEqual([]);
+    }
+  });
+
+  it('a login made by another tab a moment ago is fine; any other failure is reported', async () => {
+    expect((await admit([open], { createError: { status: 422, message: 'already registered' } })).result).toBe(true);
+    await expect(admit([open], { createError: { status: 500, message: 'down' } })).rejects.toThrow('createUser: down');
   });
 });
 
