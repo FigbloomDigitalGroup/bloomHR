@@ -7,6 +7,8 @@
 //     sign-in by a verified email), and answers a one-time sign-in token for that login (the handoff one: Supabase
 //     admin generateLink, magiclink). The app turns it into the person's usual Supabase session (verifyOtp), so
 //     auth.uid(), RLS and everything after sign-in (account status, the company's two-step code) are as today.
+//   Someone with a Figbloom account but no bloomHR login, whose verified email has an open invitation, gets their login
+//   here (no company, no role: they still accept the invitation). Without one the answer stays no_account.
 //   customers pool: the web app. staff pool: the console; only platform admins.
 //
 // On a login's first Figbloom sign-in its Supabase password is replaced with a random one, so the old password stops
@@ -143,6 +145,30 @@ export function supabaseIdentityStore(db = admin) {
       if (error) throw new Error(`identity_sign_in: ${error.message || "failed"}`);
       return Array.isArray(data) ? data[0] ?? null : data ?? null;
     },
+    // Makes a login (in no company) for a VERIFIED email with an open invitation to an active company; false if it has
+    // none. The invitation page sends people who already have a Figbloom account here first, so without this they
+    // could never accept. Same conditions as my_pending_invitations().
+    async admitInvited(email) {
+      const { data: invitations, error } = await client()
+        .from("invitations")
+        .select("email, tenant_id")
+        .ilike("email", email.replace(/[\\%_]/g, "\\$&"))
+        .eq("status", "pending")
+        .gt("expires_at", new Date().toISOString());
+      if (error) throw new Error(`invitations: ${error.message || "failed"}`);
+      // ilike also reads "*" as a wildcard: only the very same address counts
+      const tenantIds = (invitations || []).filter((i) => i.email.toLowerCase() === email.toLowerCase()).map((i) => i.tenant_id);
+      if (!tenantIds.length) return false;
+      const { data: active, error: tenantError } = await client().from("tenants").select("id").in("id", tenantIds).eq("status", "active").limit(1);
+      if (tenantError) throw new Error(`tenants: ${tenantError.message || "failed"}`);
+      if (!active?.length) return false;
+      const { error: createError } = await client().auth.admin.createUser({ email, password: randomPassword(), email_confirm: true });
+      // already registered: the same person's sign-in in another tab made it a moment ago
+      if (createError && createError.status !== 422 && !/already (been )?registered|already exists/i.test(createError.message || "")) {
+        throw new Error(`createUser: ${createError.message || "failed"}`);
+      }
+      return true;
+    },
     // the old Supabase password stops working: only Cognito holds it from now on
     async retirePassword(userId) {
       const { error } = await client().auth.admin.updateUserById(userId, { password: crypto.randomBytes(32).toString("base64url") });
@@ -214,7 +240,12 @@ export function createCognitoRouter({
 
     try {
       const claims = await cognitoClient.signIn(config, input);
-      const found = await store.signIn({ pool: input.pool, sub: claims.sub, email: claims.email, emailVerified: claims.emailVerified });
+      const person = { pool: input.pool, sub: claims.sub, email: claims.email, emailVerified: claims.emailVerified };
+      let found = await store.signIn(person);
+      if (found?.outcome === "no_account" && input.pool === "customers" && claims.emailVerified && claims.email && (await store.admitInvited(claims.email))) {
+        console.log(TAG, input.pool, "made a login for an invited person");
+        found = await store.signIn(person);
+      }
       if (found?.outcome !== "linked" || !found.user_id) {
         const [status, message] = REFUSALS[found?.outcome] ?? [403, "You can't sign in to bloomHR with this account."];
         console.log(TAG, input.pool, found?.outcome ?? "no answer");
