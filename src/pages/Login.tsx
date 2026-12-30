@@ -60,6 +60,11 @@ export default function Login({ onLoginSuccess }: LoginProps) {
 
       // account status and employment (lib/signInChecks.ts), the same for "Sign in with Figbloom"
       const check = await checkCanSignIn(data.user.id, email);
+      if (!check.ok && check.noCompany) {
+        // invited but not joined yet: signed in, to the page with their invitations
+        window.location.assign('/dashboard');
+        return;
+      }
       if (!check.ok) {
         toast.error(check.message);
         setLoading(false);

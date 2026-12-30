@@ -26,7 +26,7 @@ let world: {
 
 // the web app's view of it: the users view (the profile, only while its company is active) and its own employee row
 const web = vi.hoisted(() => ({ signOut: vi.fn(), from: (_t: string): unknown => null }));
-vi.mock('../src/lib/supabase', () => ({ supabase: { auth: { signOut: web.signOut }, from: (t: string) => web.from(t) } }));
+vi.mock('../src/lib/supabase', () => ({ supabase: { auth: { signOut: web.signOut }, from: (t: string) => web.from(t), rpc: async () => ({ data: world.memberships, error: null }) } }));
 
 const webFrom = (table: string) => {
   const q = {

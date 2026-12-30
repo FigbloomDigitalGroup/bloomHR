@@ -17,6 +17,9 @@ vi.mock('../lib/supabase', () => ({
 vi.mock('../sw', () => ({ useAppUpdate: () => ({ checkForUpdates: vi.fn() }) }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() } }));
 
+const checks = vi.hoisted(() => ({ check: vi.fn() }));
+vi.mock('../lib/signInChecks', () => ({ checkCanSignIn: checks.check }));
+
 import toast from 'react-hot-toast';
 import Login from './Login';
 
@@ -51,6 +54,22 @@ describe('Login', () => {
     fireEvent.click(screen.getByRole('button', { name: /Sign In/ }));
     await waitFor(() => expect(auth.signIn).toHaveBeenCalledWith({ email: 'a@b.co', password: 'secret123' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Invalid login credentials'));
+  });
+
+  it('someone invited who has joined no company yet goes on to their invitations, with no error', async () => {
+    const real = window.location;
+    const assign = vi.fn();
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...real, origin: real.origin, assign } });
+    vi.mocked(toast.error).mockClear();
+    auth.signIn.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null });
+    checks.check.mockResolvedValue({ ok: false, message: 'Your account could not be loaded.', noCompany: true });
+    open();
+    fireEvent.change(screen.getByPlaceholderText('name@company.com'), { target: { value: 'a@b.co' } });
+    fireEvent.change(screen.getByPlaceholderText('••••••••'), { target: { value: 'secret123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/ }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard'));
+    expect(toast.error).not.toHaveBeenCalled();
+    Object.defineProperty(window, 'location', { configurable: true, value: real });
   });
 
   it('sends a reset link that opens the set-new-password page', async () => {

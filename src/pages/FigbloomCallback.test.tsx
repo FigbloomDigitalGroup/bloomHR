@@ -98,6 +98,30 @@ describe('after a sign-in HR started by itself', () => {
   });
 });
 
+describe('someone invited who has joined no company yet', () => {
+  const arrive = () => {
+    mocks.read.mockReturnValue({ pool: 'customers', code: 'c', codeVerifier: 'v', redirectUri: 'r', next: null, auto: false, returnTo: null });
+    mocks.exchange.mockResolvedValue({ tokenHash: 'h', firstSignIn: true });
+    mocks.verifyOtp.mockResolvedValue({ data: { user: { id: 'u1', email: 'invited@example.com' } }, error: null });
+  };
+  it('goes on, signed in, to the page with their invitations: no error screen', async () => {
+    arrive();
+    mocks.check.mockResolvedValue({ ok: false, message: 'Your account could not be loaded. Please try again.', noCompany: true });
+    const onLoginSuccess = vi.fn();
+    render(<FigbloomCallback pool="customers" onLoginSuccess={onLoginSuccess} />);
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('/dashboard'));
+    expect(screen.queryByText("Sign-in didn't finish")).toBeNull();
+    expect(onLoginSuccess).not.toHaveBeenCalled();
+  });
+  it('an account that could not be loaded for another reason still stops with the error', async () => {
+    arrive();
+    mocks.check.mockResolvedValue({ ok: false, message: 'Your account could not be loaded. Please try again.' });
+    render(<FigbloomCallback pool="customers" onLoginSuccess={vi.fn()} />);
+    expect(await screen.findByText('Your account could not be loaded. Please try again.')).toBeTruthy();
+    expect(mocks.assign).not.toHaveBeenCalled();
+  });
+});
+
 describe('as before', () => {
   it('after a click, an error shows the error screen (Try again, Back to sign in)', async () => {
     mocks.read.mockReturnValue({ auto: false, error: 'Sign-in was cancelled.' });

@@ -60,6 +60,13 @@ export default function FigbloomCallback({ pool, onLoginSuccess }: Props) {
         return;
       }
       const check = await checkCanSignIn(data.user.id, data.user.email ?? '');
+      if (!check.ok && check.noCompany) {
+        // invited but not joined yet: signed in, to the page with their invitations
+        clearReturnPath();
+        clearAutoAttempt();
+        window.location.assign('/dashboard');
+        return;
+      }
       if (!check.ok) throw new Error(check.message);
       // signed in: a later arrival may try by itself again; the kept page opens at the next step (landing, or after
       // the two-step code)
