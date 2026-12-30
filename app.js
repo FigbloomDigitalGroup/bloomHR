@@ -34,6 +34,7 @@ import { createMyHrRouter } from "./my_hr_routes.js";
 import { createCognitoRouter } from "./cognito_routes.js";
 import { createFigbloomBarRouter } from "./figbloom_bar_routes.js";
 import { createOperationsAssetsRouter } from "./operations_assets_routes.js";
+import { createBloomLoanApiRouter, createBloomLoanOutboxRouter } from "./bloom_loan_routes.js";
 
 /**
  * @param {{ mpesaRouter?: import("express").Router, routes?: { path: string, router: import("express").Router }[] }} options
@@ -60,6 +61,9 @@ export function buildApp({ mpesaRouter, routes = [] } = {}) {
   // "My HR" for Figbloom Schools staff (ERP/SCHOOLS_HR_PHASE2_CONTRACT.md): Schools' server calls with its platform
   // token, never a browser, so no CORS
   app.use("/api/integrations/my-hr", createMyHrRouter());
+  // Bloom Loan, which decides and pays out the loans of companies that chose it (docs/BLOOM_LOAN_API.md): its server
+  // calls with the company's API key and reads its own JSON, so no CORS and before the app-wide parser
+  app.use("/api/loans/v1", createBloomLoanApiRouter());
 
   // CORS_ORIGIN (comma separated) limits which sites may call the API; unset allows any, as before.
   const origins = (process.env.CORS_ORIGIN || "").split(",").map((o) => o.trim()).filter(Boolean);
@@ -88,6 +92,8 @@ export function buildApp({ mpesaRouter, routes = [] } = {}) {
   app.use("/api/operations-assets", createOperationsAssetsRouter());
   // HR's own events for the platform, sent when pg_cron asks (x-cron-secret)
   app.use("/api/platform/outbox", createOutboxRouter());
+  // HR's loan events for Bloom Loan, sent when pg_cron asks (x-cron-secret)
+  app.use("/api/loans/bloom/outbox", createBloomLoanOutboxRouter());
   // HR's monthly figures for the ERP portal's Reports page, sent when pg_cron asks at night (x-cron-secret)
   app.use("/api/platform/reports", createReportsRouter());
   // Figbloom's console (console.figbloom.org): platform admins, who may belong to no company

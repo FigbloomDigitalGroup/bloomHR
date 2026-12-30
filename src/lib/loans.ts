@@ -49,6 +49,11 @@ export interface LoanSettings {
   /** A top-up opens once this % of the current loan (of its total to repay) is repaid; a repaid loan can always be repeated. */
   topup_min_repaid_percent: number;
   /**
+   * Who decides and pays out loans asked for from now on (20261218200000): HR (its approval chain and finance) or Bloom
+   * Loan, the outside lender (docs/BLOOM_LOAN_API.md). HR keeps the form, signatures and payroll deductions either way.
+   */
+  decided_by: LoanDecider;
+  /**
    * Fixed terms, each with its own rate (20261118500000), e.g. 3 months at 20% and 6 at 25%. Empty: any term from the
    * shortest to the longest, at the company's or the loan type's rate.
    */
@@ -78,8 +83,14 @@ export const DEFAULT_LOAN_SETTINGS: LoanSettings = {
   staff_can_apply: true,
   repeat_loans: true,
   topup_min_repaid_percent: 50,
+  decided_by: 'hr',
   term_rates: [],
 };
+
+export type LoanDecider = 'hr' | 'bloom_loan';
+
+/** What the staff member and HR read about who decides a loan. */
+export const deciderName = (d: LoanDecider | null | undefined): string => (d === 'bloom_loan' ? 'Bloom Loan' : 'HR');
 
 export interface LoanProduct {
   id: string;

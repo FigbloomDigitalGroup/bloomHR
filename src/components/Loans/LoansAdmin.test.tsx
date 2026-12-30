@@ -98,6 +98,18 @@ vi.mock('../../lib/signatures', () => ({
   clearMySignature: vi.fn(),
 }));
 vi.mock('../../lib/supabase', () => ({ supabase: new Proxy({}, { get: () => { throw new Error('supabase used'); } }) }));
+vi.mock('../../lib/bloomLoanApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/bloomLoanApi')>()),
+  loadBloomLoanKeys: vi.fn(async () => []),
+  loadBloomLoanDeliveries: vi.fn(async () => [
+    { id: 'ev1', loan_id: '11111111-2222-4333-8444-555555555555', event_type: 'loan.requested', status: 'failed', attempts: 20,
+      next_attempt_at: '2026-12-18T08:00:00Z', last_error: 'HTTP 400: bad', last_status_code: 400, sent_at: null, created_at: '2026-12-18T08:00:00Z' },
+  ]),
+  loadBloomLoanCalls: vi.fn(async () => []),
+  createBloomLoanKey: vi.fn(async () => ({ id: 'k1', name: 'Bloom Loan', key: 'blk_abcdef012345_' + '7'.repeat(64), key_prefix: 'abcdef012345', scopes: ['loans:read', 'loans:decide'] })),
+  revokeBloomLoanKey: vi.fn(),
+  retryBloomLoanDelivery: vi.fn(),
+}));
 
 import * as api from '../../lib/loansApi';
 import { DEFAULT_LOAN_SETTINGS, addMonths, currentPeriod, loanSchedule } from '../../lib/loans';
@@ -442,6 +454,24 @@ describe('the loans page', () => {
     expect(within(screen.getByTestId('loan-c1')).getByTestId('settled-c1').textContent).toMatch(/Settled .* by a top-up/);
   });
 
+  it('a loan Bloom Loan decides has nothing to approve or pay out here, and says where it stands', async () => {
+    mocked.loadAllLoans.mockResolvedValue([
+      { ...base, id: 'b1', employee_number: 'E1', employee_name: 'Jane Wanjiru', principal: 50000, status: 'requested' as const, decision_source: 'bloom_loan' as const },
+      { ...base, id: 'b2', employee_number: 'E2', employee_name: 'Peter Otieno', principal: 40000, status: 'approved' as const, decision_source: 'bloom_loan' as const,
+        decided_by_email: 'Bloom Loan', external_ref: 'BL-77' },
+    ]);
+    perms.role = 'ADMIN';
+    render(<LoansAdmin />);
+    const card = await screen.findByTestId('loan-b1');
+    expect(within(card).getByTestId('bloom-badge-b1').textContent).toBe('Bloom Loan');
+    expect(within(card).getByTestId('bloom-b1').textContent).toMatch(/Bloom Loan decides it/);
+    expect(within(card).queryByRole('button', { name: 'Approve' })).toBeNull();
+    fireEvent.click(screen.getByText('To pay out (1)'));
+    const paid = await screen.findByTestId('loan-b2');
+    expect(within(paid).getByTestId('bloom-b2').textContent).toMatch(/Approved by Bloom Loan.*Bloom Loan reference BL-77/);
+    expect(within(paid).queryByRole('button', { name: /Record payment/ })).toBeNull();
+  });
+
   it('shows a repaying loan’s schedule and balance', async () => {
     render(<LoansAdmin />);
     await screen.findByTestId('loan-r1');
@@ -533,6 +563,20 @@ describe('loan settings', () => {
     fireEvent.change(screen.getByLabelText('Shortest term (months)'), { target: { value: '24' } });
     expect(screen.getByText('The shortest term can’t be longer than the longest.')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('chooses who decides loans; with Bloom Loan, its keys and deliveries show', async () => {
+    render(<LoansAdmin />);
+    await screen.findByTestId('loan-r1');
+    fireEvent.click(screen.getByText('Settings'));
+    fireEvent.change(await screen.findByLabelText('Loan decisions'), { target: { value: 'bloom_loan' } });
+    expect(screen.getByTestId('loan-decider-hint').textContent).toMatch(/Payroll deducts the repayments Bloom Loan set/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() => expect(mocked.saveLoanSettings).toHaveBeenCalledWith({ ...DEFAULT_LOAN_SETTINGS, decided_by: 'bloom_loan' }));
+    expect(await screen.findByTestId('bloom-loan-panel')).toBeTruthy();
+    expect((await screen.findByTestId('bloom-delivery-ev1')).textContent).toMatch(/Application sent.*LN-11111111.*Failed/);
+    fireEvent.click(screen.getByRole('button', { name: 'Make a key' }));
+    expect((await screen.findByTestId('bloom-loan-new-key')).textContent).toMatch(/not shown again.*blk_abcdef012345_/);
   });
 
   it('adds a loan type', async () => {

@@ -17,6 +17,7 @@ import {
 } from '../../lib/loans';
 import { usePermissions } from '../../hooks/usePermissions';
 import { loadLoanProducts, loadLoanSettings, saveLoanProduct, saveLoanSettings } from '../../lib/loansApi';
+import BloomLoanPanel from './BloomLoanPanel';
 
 // The company's loan terms (interest rate and how it is charged, the shortest and longest term, the most anyone may
 // borrow, whether staff may apply) and its loan types, each with its own rate and longest term. Changing them never
@@ -37,6 +38,7 @@ interface Form {
   staff_can_apply: boolean;
   repeat_loans: boolean;
   topup_min_repaid_percent: string;
+  decided_by: LoanSettings['decided_by'];
   terms: { months: string; rate: string }[];
 }
 
@@ -53,6 +55,7 @@ const toForm = (s: LoanSettings): Form => ({
   staff_can_apply: s.staff_can_apply,
   repeat_loans: s.repeat_loans,
   topup_min_repaid_percent: String(s.topup_min_repaid_percent),
+  decided_by: s.decided_by,
   terms: s.term_rates.map((t) => ({ months: String(t.months), rate: String(t.rate) })),
 });
 
@@ -69,6 +72,7 @@ const fromForm = (f: Form): LoanSettings => ({
   staff_can_apply: f.staff_can_apply,
   repeat_loans: f.repeat_loans,
   topup_min_repaid_percent: f.topup_min_repaid_percent.trim() === '' ? 50 : Number(f.topup_min_repaid_percent),
+  decided_by: f.decided_by,
   term_rates: f.terms.filter((t) => t.months.trim() !== '' || t.rate.trim() !== '').map((t) => ({ months: Number(t.months), rate: Number(t.rate) })),
 });
 
@@ -213,6 +217,27 @@ export default function LoanSettingsCard({ canEdit: canEditProp, className = '' 
         The interest and terms for staff loans. Changes apply to loans approved from now on; loans already approved keep their rate.
       </p>
 
+      <div className="mb-4 p-3 rounded-tile border border-border bg-secondary/40">
+        <label className="block">
+          <span className="block text-[12px] font-semibold text-ink mb-1">Loan decisions</span>
+          <select
+            className={inputClass}
+            aria-label="Loan decisions"
+            value={form.decided_by}
+            disabled={!canEdit}
+            onChange={(e) => setForm({ ...form, decided_by: e.target.value as LoanSettings['decided_by'] })}
+          >
+            <option value="hr">HR: our approvers decide and finance pays out</option>
+            <option value="bloom_loan">Bloom Loan: Bloom Loan decides and pays out</option>
+          </select>
+        </label>
+        <span className="block mt-1 text-[11px] text-muted-foreground" data-testid="loan-decider-hint">
+          {form.decided_by === 'bloom_loan'
+            ? 'Staff still apply here with the loan form, guarantor, witness, attachments and signatures; once signed, the application goes to Bloom Loan, which approves or rejects it and pays it out. There are no HR approvals or payments to make for these loans. Payroll deducts the repayments Bloom Loan set, and tells Bloom Loan of each one. Loans already asked for stay with whoever was deciding them. Only an administrator can change this.'
+            : 'Loans go through your loan approvals and finance’s Payments to make. Choose Bloom Loan to have the outside lender decide and pay out instead. Only an administrator can change this.'}
+        </span>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {field('annual_rate', rateFieldLabel(form.interest_method), form.interest_method === 'upfront' ? 'For example 20' : 'For example 12', { min: 0, max: 100, step: '0.1' })}
         <label className="block sm:col-span-2">
@@ -353,6 +378,8 @@ export default function LoanSettingsCard({ canEdit: canEditProp, className = '' 
           </Button>
         )}
       </div>
+
+      {saved.decided_by === 'bloom_loan' && <BloomLoanPanel canEdit={canEdit} />}
 
       <div className="mt-5 pt-4 border-t border-border">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">

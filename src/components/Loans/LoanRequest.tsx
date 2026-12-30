@@ -237,7 +237,12 @@ export default function LoanRequest() {
         statedNetPay: askNet ? netPay : null,
         ...(repeatMode && repeat.loan ? { repeatOf: repeat.loan.id } : {}),
       });
-      toast.success(repeatMode ? `Your ${repeat.topUp ? 'top-up' : 'repeat loan'} request was sent for approval` : 'Your loan request was sent for approval');
+      const what = repeatMode ? `Your ${repeat.topUp ? 'top-up' : 'repeat loan'} request` : 'Your loan request';
+      toast.success(
+        settings.decided_by === 'bloom_loan'
+          ? `${what} is in: it goes to Bloom Loan to decide once you${guarantor ? ' and your guarantor' : ''} have signed`
+          : `${what} was sent for approval`
+      );
       if (guarantor) {
         // the request is in either way; a guarantor not asked can be chosen again on the loan
         await setGuarantor(loanId, guarantor).catch((error) => toast.error((error as Error).message || 'Your guarantor was not asked. Choose them again on the loan.'));
@@ -329,7 +334,8 @@ export default function LoanRequest() {
               {repeatMode && repeat.loan && (
                 <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-tile bg-brand/5 text-[12px] text-ink" data-testid="repeat-loan-mode">
                   <span>
-                    {repeat.topUp ? 'Top-up' : 'Repeat'} of your loan of {formatKsh(repeat.loan.principal)} from {dateText(repeat.loan.created_at)}. One approver decides it.
+                    {repeat.topUp ? 'Top-up' : 'Repeat'} of your loan of {formatKsh(repeat.loan.principal)} from {dateText(repeat.loan.created_at)}.{' '}
+                    {settings.decided_by === 'bloom_loan' ? 'Bloom Loan decides it.' : 'One approver decides it.'}
                   </span>
                   <Button variant="ghost" onClick={stopRepeat}>
                     Apply for a new loan instead
@@ -680,9 +686,13 @@ export default function LoanRequest() {
                     )}
                     {l.status === 'approved' && (
                       <p className="mt-2 text-[12px] text-muted-foreground">
-                        {formHoldsPayout(forms[l.id])
-                          ? 'Approved. Sign the loan form below: finance pays it out once HR accepts the signed copy.'
-                          : 'Approved. Finance will pay it out to you.'}
+                        {l.decision_source === 'bloom_loan'
+                          ? formHoldsPayout(forms[l.id])
+                            ? 'Approved by Bloom Loan. Bloom Loan pays it out once HR accepts your signed loan form.'
+                            : 'Approved by Bloom Loan, which will pay it out to you.'
+                          : formHoldsPayout(forms[l.id])
+                            ? 'Approved. Sign the loan form below: finance pays it out once HR accepts the signed copy.'
+                            : 'Approved. Finance will pay it out to you.'}
                       </p>
                     )}
                     <div className="mt-3 flex flex-wrap gap-2">
