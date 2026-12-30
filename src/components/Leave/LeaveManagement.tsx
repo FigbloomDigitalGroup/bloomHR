@@ -44,7 +44,7 @@ import {
   ArrowUpDown
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../../lib/supabase';
 import { WRITE_BATCH_SIZE, chunks, fetchAll, fetchAllResult } from '../../lib/fetchAll';
 import { groupBy } from '../../lib/utils';
 import { TownProps } from '../../types/supabase';
@@ -55,11 +55,6 @@ import { ApprovalChain as ApprovalChainData, loadApprovalChains } from '../../li
 import { PageHeader, StatCard, Card, TabBar, Button, EmptyState, Modal } from '../UI';
 import { isCurrentStaff } from '../../lib/employeeStatus';
 import FigbloomLoader, { LoaderBlock } from '../UI/FigbloomLoader';
-
-// Initialize Supabase client
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Types
 type LeaveType = {
@@ -1615,6 +1610,10 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
   const [addingHolidays, setAddingHolidays] = useState(false);
   const [leaveApplications, setLeaveApplications] = useState<LeaveApplication[]>([]);
   const [leaveBalances, setLeaveBalances] = useState<EmployeeLeaveBalance[]>([]);
+  // the "Leave Days Used" and "Remaining" figures at the top: every current employee's balances, on every tab (null
+  // until they are known)
+  const [leaveDays, setLeaveDays] = useState<{ used: number; remaining: number } | null>(null);
+  const onBalancesTab = activeTab === 'balances';
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1944,7 +1943,9 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
   // bucket so pre-existing leave taken isn't lost; every increment after
   // that goes through increment_leave_balance_used_days at approval time
   // instead of being recomputed on each render.
+  // The other tabs only read them, for the figures at the top: missing rows are worked out but not saved there.
   useEffect(() => {
+    let live = true;
     const fetchLeaveBalances = async () => {
       try {
         const today = new Date();
@@ -2000,6 +2001,12 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
         );
 
         const bootstrapped: any[] = [];
+        const isCurrentEmployee = new Set(employees.map(e => e["Employee Number"]));
+        const showLeaveDays = (rows: any[]) => {
+          const own = rows.filter((r) => isCurrentEmployee.has(r.employee_number));
+          const total = (days: (r: any) => number) => Math.round(own.reduce((sum, r) => sum + (days(r) || 0), 0) * 100) / 100;
+          if (live) setLeaveDays({ used: total((r) => Number(r.used_days)), remaining: total((r) => Number(r.remaining_days)) });
+        };
         if (missing.length > 0) {
           // `status` casing is inconsistent across rows (older/Staff-Portal
           // rows store 'Approved', this file's own writes use lowercase
@@ -2041,6 +2048,14 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             };
           });
 
+          if (!onBalancesTab) {
+            showLeaveDays([
+              ...existingRows,
+              ...rowsToInsert.map((r) => ({ ...r, remaining_days: Number(r.accrued_days) + r.carried_over_days - r.used_days })),
+            ]);
+            return;
+          }
+
           // in batches, so a large company's rows fit in each request and each reply
           for (const batch of chunks(rowsToInsert, WRITE_BATCH_SIZE)) {
             const { data: inserted, error: insertError } = await supabase
@@ -2052,6 +2067,9 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
             bootstrapped.push(...(inserted || []));
           }
         }
+
+        showLeaveDays([...existingRows, ...bootstrapped]);
+        if (!onBalancesTab || !live) return;
 
         const employeeByNumber = new Map(employees.map(e => [e["Employee Number"], e]));
         // balances of people who have left stay in the database (final dues, audit) but are not listed here
@@ -2087,14 +2105,15 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
         setLeaveBalances(balances);
       } catch (err) {
         console.error('Error fetching leave balances:', err);
-        setError('Failed to load leave balances.');
+        if (onBalancesTab) setError('Failed to load leave balances.');
       }
     };
 
-    if (activeTab === 'balances') {
-      fetchLeaveBalances();
-    }
-  }, [activeTab, leaveTypes, employees, balancesRefreshKey, leaveYearStartMonth]);
+    fetchLeaveBalances();
+    return () => {
+      live = false;
+    };
+  }, [onBalancesTab, leaveTypes, employees, balancesRefreshKey, leaveYearStartMonth]);
 
   // Fetch leave types + their current policy from Supabase. Runs on mount
   // (not gated behind the "types" tab) since the new-application form's leave
@@ -2649,8 +2668,6 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
   const approvedApplications = leaveApplications.filter(app => app.Status === 'approved').length;
   const recommendedApplications = leaveApplications.filter(app => app.recstatus === 'recommended').length;
   const notRecommendedApplications = leaveApplications.filter(app => app.recstatus === 'not_recommended').length;
-  const totalLeaveDaysUsed = leaveBalances.reduce((sum, balance) => sum + balance.used_days, 0);
-  const totalLeaveDaysRemaining = leaveBalances.reduce((sum, balance) => sum + balance.remaining_days, 0);
 
   // Refresh function
   const handleRefresh = () => {
@@ -3180,8 +3197,8 @@ export default function LeaveManagementSystem({ selectedTown, onTownChange }: To
           <StatCard label="Approved Applications" value={approvedApplications} tint="green" icon={<CheckCircle className="w-[18px] h-[18px]" strokeWidth={1.8} />} />
           <StatCard label="Recommended" value={recommendedApplications} tint="info" icon={<ThumbsUp className="w-[18px] h-[18px]" strokeWidth={1.8} />} />
           <StatCard label="Not Recommended" value={notRecommendedApplications} tint="orange" icon={<ThumbsDown className="w-[18px] h-[18px]" strokeWidth={1.8} />} />
-          <StatCard label="Leave Days Used" value={totalLeaveDaysUsed} tint="orange" icon={<Calendar className="w-[18px] h-[18px]" strokeWidth={1.8} />} />
-          <StatCard label="Leave Days Remaining" value={totalLeaveDaysRemaining} tint="purple" icon={<User className="w-[18px] h-[18px]" strokeWidth={1.8} />} />
+          <StatCard label="Leave Days Used" value={leaveDays ? leaveDays.used.toLocaleString() : '—'} note="Staff total, this leave year" tint="orange" icon={<Calendar className="w-[18px] h-[18px]" strokeWidth={1.8} />} />
+          <StatCard label="Leave Days Remaining" value={leaveDays ? leaveDays.remaining.toLocaleString() : '—'} note="Staff total, this leave year" tint="purple" icon={<User className="w-[18px] h-[18px]" strokeWidth={1.8} />} />
         </div>
       )}
 

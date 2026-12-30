@@ -17,7 +17,8 @@ export function useMyCompanies() {
         clearCompanyChoice();
         client.resetQueries({ queryKey: queryKeys.myCompanies });
       } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
-        client.invalidateQueries({ queryKey: queryKeys.myCompanies });
+        // one request for every component that hears this event (see usePermissions)
+        client.invalidateQueries({ queryKey: queryKeys.myCompanies }, { cancelRefetch: false });
       }
     });
     return () => subscription.unsubscribe();

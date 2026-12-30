@@ -99,7 +99,7 @@ describe('PayrollExportsPanel', () => {
     await screen.findByText('KRA PAYE (P10)');
     expect(screen.getAllByRole('button', { name: /Download Excel/ })).toHaveLength(8);
     fireEvent.click(screen.getAllByRole('button', { name: /Download Excel/ })[5]); // M-Pesa
-    expect(saved.files.map((f) => f.name)).toEqual(['bulk-pay-mpesa-2026-10.xlsx']);
+    await waitFor(() => expect(saved.files.map((f) => f.name)).toEqual(['bulk-pay-mpesa-2026-10.xlsx']));
     const book = XLSX.read(await readBytes(saved.files[0].blob), { type: 'array' });
     expect(book.SheetNames).toEqual(['M-Pesa bulk pay']);
     const sheet = book.Sheets[book.SheetNames[0]];

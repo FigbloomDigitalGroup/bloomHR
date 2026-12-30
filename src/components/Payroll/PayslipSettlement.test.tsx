@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 // html2pdf needs a real canvas; the payslip itself is what is tested here
 vi.mock('html2pdf.js', () => ({ default: () => ({ from: () => ({ set: () => ({ save: vi.fn() }) }) }) }));
@@ -97,10 +97,10 @@ describe('the WHT report on the Run tab', () => {
     expect(csv.split('\r\n')[1]).toBe('A012345678Z,Chege Contract,C1,2026-10,Contractual fees,10000.00,3.00,300.00,150.00,150.00');
   });
 
-  it('downloads it as Excel too', () => {
+  it('downloads it as Excel too', async () => {
     render(<WorkSettlementCard payslips={[contractor]} employees={employees} payPeriod="2026-10" periodLabel="October 2026" />);
     fireEvent.click(screen.getByRole('button', { name: 'Download WHT report Excel' }));
-    expect(saved.files.map((f) => f.name)).toEqual(['kra-wht-2026-10.xlsx']);
+    await waitFor(() => expect(saved.files.map((f) => f.name)).toEqual(['kra-wht-2026-10.xlsx']));
   });
 
   it('shows nothing for a payroll with no one paid for work', () => {

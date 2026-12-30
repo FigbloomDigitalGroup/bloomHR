@@ -4,6 +4,8 @@ import axios from "axios";
 import dotenv from "dotenv";
 import { createClient } from "@supabase/supabase-js";
 import { applyB2CResult, applyB2CTimeout, isKesCurrency, nonKesRefusal } from "./payroll_payments.js";
+import { authenticate, HttpError } from "./admin_routes.js";
+import { callerHasModule } from "./authz.js";
 
 dotenv.config({ path: process.env.ENV_FILE || '.env' });
 
@@ -649,6 +651,22 @@ export async function requestB2C(payment) {
     throw err;
   }
 }
+
+// --- Is M-Pesa set up for the caller's company? (the Mpesa Zap page) ---
+// This server holds one company's M-Pesa details (DEFAULT_TENANT_ID above), so only that company is told it is set up
+// and shown its paybill; for every other company M-Pesa isn't set up.
+router.get("/status", async (req, res) => {
+  try {
+    const caller = await authenticate(req);
+    if (!(await callerHasModule(caller, ["mpesa-zap"]))) throw new HttpError(403, "Forbidden");
+    const connected = mpesaConfigured() && caller.tenantId === DEFAULT_TENANT_ID;
+    res.json({ connected, paybill: connected ? String(MPESA_CONFIG.shortCode) : null });
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    if (status === 500) console.error("mpesa status:", err);
+    res.status(status).json({ error: status === 500 ? "Could not check M-Pesa" : err.message });
+  }
+});
 
 // --- B2C Payment Endpoint ---
 router.post("/b2c", async (req, res) => {

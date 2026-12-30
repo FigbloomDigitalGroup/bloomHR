@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { Suspense, lazy, useState, useEffect, useMemo } from "react";
 import FigbloomLoader from '../UI/FigbloomLoader';
 import {
   DollarSign,
@@ -22,7 +22,6 @@ import toast from "react-hot-toast";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import { PageHeader, TabBar } from "../UI";
-import MPesaSpreadsheetFullPage from "./MpesaSpreadSheet";
 import useCountryRates from "../../hooks/useCountryRates";
 import { usePermissions } from "../../hooks/usePermissions";
 import StatutoryRatesModal from "./StatutoryRatesModal";
@@ -66,7 +65,6 @@ import {
   saveDraftRun,
   setCountriesStatus,
 } from "../../lib/payrollRuns";
-import MissingPayrollDetailsModal from "./MissingPayrollDetailsModal";
 import { IN_APP_PAYMENTS, IN_APP_PAYMENTS_OFF_MESSAGE, PAYMENTS_DEMO } from "../../lib/inAppPayments";
 import { demoPayLines } from "../../lib/demoPayments";
 import { DemoPayAllDialog } from "./DemoPayments";
@@ -111,8 +109,7 @@ import { loadAbsencePay } from "../../lib/leaveDisciplineApi";
 import LeavePaySetting from "./LeavePaySetting";
 import { loadOvertimeMonth } from "../../lib/overtimeApi";
 import OvertimeSettingsCard from "../Overtime/OvertimeSettingsCard";
-import { checkSMSBalance, formatPhoneNumber, sendSMSWithRetry, smsTemplates } from "../../lib/payrollSms";
-import BulkSalaryHistoryUpload from "./BulkSalaryHistoryUpload";
+import { formatPhoneNumber, sendSMSWithRetry, smsTemplates } from "../../lib/payrollSms";
 import {
   CommentModal,
   MpesaBulkPaymentModal,
@@ -122,8 +119,6 @@ import {
   RejectionModal,
   type PayRecipient,
 } from "./PaymentApprovalModals";
-import { ExportModal, P9FormGenerator } from "./PayrollToolModals";
-import { downloadPayrollRegisterPdf } from "../../lib/payrollPdf";
 import { PayslipModal } from "./PayrollPayslipModal";
 import EmailPayslipsPanel from "./EmailPayslipsPanel";
 import PayslipEmailSetting from "./PayslipEmailSetting";
@@ -137,8 +132,6 @@ import { PAYROLL_TABS, usePayrollTab } from "./payrollTabs";
 import PayrollRunTab from "./PayrollRunTab";
 import { useBranches } from "../../hooks/useBranches";
 import PayrollEmployeesTab from "./PayrollEmployeesTab";
-import PayrollDeductionsTab from "./PayrollDeductionsTab";
-import PayrollEarningsTab from "./PayrollEarningsTab";
 import PayrollPayItemsTab from "./PayrollPayItemsTab";
 import { applyCatalogue, daysWorkedInMonth, overTwoThirds, workingDaysInMonth } from "../../lib/payItems";
 import { loadPayItems } from "../../lib/payItemsApi";
@@ -148,11 +141,27 @@ import PayrollRatesTab from "./PayrollRatesTab";
 import { PlatformRatesLink, RatesChangedNotice } from "./RatesChangedNotice";
 import PlatformRatesBanner from "./PlatformRatesBanner";
 import UgandaLstSettings from "./UgandaLstSettings";
-import PayrollFilesTab from "./PayrollFilesTab";
 import PayrollHistoryTab from "./PayrollHistoryTab";
 import { loadMySignature } from "../../lib/signatures";
 import { loadLetterSender } from "../../lib/exitLetters";
 import { loadFinalPayMonths } from "../../lib/exits";
+
+// The tabs and pop-ups that read or write Excel and PDF files are loaded when they are first opened, so the page does not
+// wait for those libraries.
+const PayrollDeductionsTab = lazy(() => import("./PayrollDeductionsTab"));
+const PayrollEarningsTab = lazy(() => import("./PayrollEarningsTab"));
+const PayrollFilesTab = lazy(() => import("./PayrollFilesTab"));
+const MPesaSpreadsheetFullPage = lazy(() => import("./MpesaSpreadSheet"));
+const MissingPayrollDetailsModal = lazy(() => import("./MissingPayrollDetailsModal"));
+const BulkSalaryHistoryUpload = lazy(() => import("./BulkSalaryHistoryUpload"));
+const ExportModal = lazy(() => import("./PayrollToolModals").then((m) => ({ default: m.ExportModal })));
+const P9FormGenerator = lazy(() => import("./PayrollToolModals").then((m) => ({ default: m.P9FormGenerator })));
+const partLoader = (
+  <div className="py-16 flex items-center justify-center">
+    <FigbloomLoader label="Loading" />
+  </div>
+);
+const popupLoader = <FigbloomLoader fullScreen label="Loading" />;
 
 // The payroll page: a month picker and seven tabs (Run, Employees' pay, Deductions, Earnings, Rates, Files, History). This shell
 // works out the month's figures and owns the run, the shared state and the pop-ups; each tab only shows its part.
@@ -338,8 +347,6 @@ export default function PayrollDashboard() {
   });
   const [showClearQueueModal, setShowClearQueueModal] = useState(false);
 
-  // SMS balance state
-  const [, setSmsBalance] = useState<any>(null);
   const [sendingSMS] = useState(false);
   const [smsSendingStatus] = useState({});
   // Add this with your other state declarations
@@ -707,15 +714,6 @@ export default function PayrollDashboard() {
     };
 
     fetchCompanyInfo();
-  }, []);
-
-  // Check SMS balance on component mount
-  useEffect(() => {
-    const loadSMSBalance = async () => {
-      const balance = await checkSMSBalance();
-      setSmsBalance(balance);
-    };
-    loadSMSBalance();
   }, []);
 
   const createPaymentRequest = async (
@@ -1086,55 +1084,84 @@ export default function PayrollDashboard() {
 
   // UPDATED: Enhanced payroll calculation with salary advance deduction
   useEffect(() => {
+    // a newer calculation (another month, advances just loaded) replaces this one: its figures must not land after
+    let cancelled = false;
     const fetchEmployees = async () => {
       try {
         setIsLoading(true);
         // every employee, a page at a time (one request returns at most 1000)
         // casual workers are paid by the day from their own page, never on the monthly payroll
-        const { data, error } = await fetchAll((from, to) => supabase.from("employees").select("*").order('"Employee Number"').order("id").range(from, to)).then(
+        const employeeRows = fetchAll((from, to) => supabase.from("employees").select("*").order('"Employee Number"').order("id").range(from, to)).then(
           (rows) => ({ data: withoutCasuals(rows), error: null }),
           (err) => ({ data: null, error: err }),
         );
+
+        // Everything the month needs, asked for together (none depends on another's answer). A failure stops the
+        // calculation rather than showing (and letting someone save) payslips without that part.
+        const [
+          { data, error },
+          deductionSetup,
+          payrollLoans,
+          earningSetup,
+          leaveByEmployee,
+          leaveBasis,
+          absenceByEmployee,
+          finalPay,
+          leavePayouts,
+          overtimeMonth,
+          workByEmployee,
+          capOn,
+          lstPaidThisYear,
+          lstCollection,
+          payItems,
+          workWeek,
+        ] = await Promise.all([
+          employeeRows,
+          // voluntary deductions (SACCO, welfare...)
+          loadDeductionSetup(),
+          // disbursed staff loans and what each has repaid: this month's instalment (and any shortfall carried from
+          // earlier months) comes off pay, never more than the pay left (src/lib/loans.ts)
+          loadPayrollLoans().catch((err) => {
+            // a database without the loans tables yet (migration 20261016700000): no loans to take
+            if (["42P01", "PGRST205"].includes(err?.code)) return [];
+            throw err;
+          }),
+          // bonuses, commissions and incentives (lib/earnings)
+          loadEarningSetup(),
+          // unpaid and half-pay leave days this month, from approved leave (lib/leavePay), and how a day's pay is worked out
+          loadLeavePay(actualPeriod),
+          loadLeaveRateBasis(),
+          // days of unexcused absence this month (FIG-881, lib/absencePay): off pay like unpaid leave, unless turned off
+          loadAbsencePay(actualPeriod),
+          // leavers paid off in an earlier month are not worked out again, even if their last working day is later
+          loadFinalPayMonths(),
+          // leave over the carry-forward cap that the company pays out (FIG-877): a taxable "Leave paid out" earning
+          loadLeavePayouts(actualPeriod),
+          // approved overtime this month, by kind of day, and the company's overtime settings (lib/overtimePay)
+          loadOvertimeMonth(actualPeriod),
+          // the month's piece rate work and contract jobs, what payouts paid and held back, and arrears brought forward
+          // (FIG-812, lib/workSettlement), and whether deductions are kept within two-thirds of wages
+          loadWorkSettlement(actualPeriod),
+          loadDeductionCap(),
+          // Uganda (FIG-905): LST already paid this financial year, and whether it is taken in instalments or at once
+          loadLstPaidThisYear(actualPeriod),
+          loadLstCollection(),
+          // the company's standard deductions, allowances and benefits (lib/payItems), and its work week for the
+          // ones paid per day worked
+          loadPayItems(),
+          loadCompanyWorkWeek().catch(() => MONDAY_TO_FRIDAY),
+        ]);
+        if (cancelled) return;
 
         if (error) {
           console.error("Error fetching employees:", error);
           return;
         }
 
-        // voluntary deductions (SACCO, welfare...) for this month; a failure stops the calculation rather than
-        // showing (and letting someone save) payslips without them
-        const deductionSetup = await loadDeductionSetup();
         const voluntaryByEmployee = deductionsForPeriod(deductionSetup.types, deductionSetup.deductions, actualPeriod);
-        // disbursed staff loans and what each has repaid: this month's instalment (and any shortfall carried from
-        // earlier months) comes off pay, never more than the pay left (src/lib/loans.ts)
-        const payrollLoans = await loadPayrollLoans().catch((err) => {
-          // a database without the loans tables yet (migration 20261016700000): no loans to take
-          if (["42P01", "PGRST205"].includes(err?.code)) return [];
-          throw err;
-        });
-        // bonuses, commissions and incentives for this month (lib/earnings), the same way
-        const earningSetup = await loadEarningSetup();
         const earningsByEmployee = earningsForPeriod(earningSetup.types, earningSetup.earnings, actualPeriod);
-        // unpaid and half-pay leave days this month, from approved leave (lib/leavePay), and how a day's pay is worked out
-        const [leaveByEmployee, leaveBasis] = await Promise.all([loadLeavePay(actualPeriod), loadLeaveRateBasis()]);
-        // days of unexcused absence this month (FIG-881, lib/absencePay): off pay like unpaid leave, unless turned off
-        const absenceByEmployee = await loadAbsencePay(actualPeriod);
-        // leavers paid off in an earlier month are not worked out again, even if their last working day is later
-        const finalPay = await loadFinalPayMonths();
         setFinalPayMonths(finalPay);
-        // leave over the carry-forward cap that the company pays out (FIG-877): a taxable "Leave paid out" earning
-        const leavePayouts = await loadLeavePayouts(actualPeriod);
-        // approved overtime this month, by kind of day, and the company's overtime settings (lib/overtimePay)
-        const overtimeMonth = await loadOvertimeMonth(actualPeriod);
-        // the month's piece rate work and contract jobs, what payouts paid and held back, and arrears brought forward
-        // (FIG-812, lib/workSettlement), and whether deductions are kept within two-thirds of wages
-        const [workByEmployee, capOn] = await Promise.all([loadWorkSettlement(actualPeriod), loadDeductionCap()]);
-        // Uganda (FIG-905): LST already paid this financial year, and whether it is taken in instalments or at once
-        const [lstPaidThisYear, lstCollection] = await Promise.all([loadLstPaidThisYear(actualPeriod), loadLstCollection()]);
         setDeductionCap(capOn);
-        // the company's standard deductions, allowances and benefits (lib/payItems), and its work week for the
-        // ones paid per day worked; a failure stops the calculation, like the deductions above
-        const [payItems, workWeek] = await Promise.all([loadPayItems(), loadCompanyWorkWeek().catch(() => MONDAY_TO_FRIDAY)]);
 
         if (data) {
           setEmployees(data);
@@ -1215,10 +1242,11 @@ export default function PayrollDashboard() {
           setHeldBack(held);
         }
       } catch (err) {
+        if (cancelled) return;
         console.error("Error:", err);
         toast.error(runErrorMessage(err, "Could not work out this month's payroll."));
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
@@ -1226,6 +1254,9 @@ export default function PayrollDashboard() {
     if (ratesByCountry && !branchesLoading && !payCurrenciesLoading && fxRates) {
       fetchEmployees();
     }
+    return () => {
+      cancelled = true;
+    };
     // runVersion: worked out again after each start / recalculate / approve, so payouts or work approved meanwhile count
   }, [actualPeriod, ratesByCountry, companyBranches, branchesLoading, overrideStatutoryChecks, salaryAdvances, deductionsVersion, detailsVersion, runVersion, payCurrencies, payCurrenciesLoading, fxRates]);
 
@@ -1830,10 +1861,6 @@ export default function PayrollDashboard() {
       await fetchPaymentRequests();
       setRunVersion((v) => v + 1);
 
-      // Refresh SMS balance
-      const balance = await checkSMSBalance();
-      setSmsBalance(balance);
-
       // Refresh employees and payroll data
       const data = await fetchAll((from, to) => supabase.from("employees").select("*").order('"Employee Number"').order("id").range(from, to));
 
@@ -1853,10 +1880,12 @@ export default function PayrollDashboard() {
   // the spreadsheet page sends M-Pesa payments itself, so it is off with the other in-app paying
   if (IN_APP_PAYMENTS && currentView === "mpesa-spreadsheet") {
     return (
-      <MPesaSpreadsheetFullPage
-        onBack={() => setCurrentView("dashboard")}
-        userRole={userRole}
-      />
+      <Suspense fallback={partLoader}>
+        <MPesaSpreadsheetFullPage
+          onBack={() => setCurrentView("dashboard")}
+          userRole={userRole}
+        />
+      </Suspense>
     );
   }
 
@@ -2161,8 +2190,9 @@ export default function PayrollDashboard() {
             />
           }
           onBelowMinimum={setBelowMinimum}
-          onDownloadPdf={() => {
+          onDownloadPdf={async () => {
             try {
+              const { downloadPayrollRegisterPdf } = await import("../../lib/payrollPdf");
               downloadPayrollRegisterPdf(finalFilteredRecords, { periodLabel, companyName: companyInfo?.company_name });
             } catch {
               toast.error("The PDF was not made. Try again.");
@@ -2250,6 +2280,7 @@ export default function PayrollDashboard() {
         />
       ))}
 
+      <Suspense fallback={partLoader}>
       {tab === "deductions" && (
         <PayrollDeductionsTab
           onChanged={() => setDeductionsVersion((v) => v + 1)}
@@ -2278,6 +2309,8 @@ export default function PayrollDashboard() {
           }
         />
       )}
+
+      </Suspense>
 
       {tab === "pay-items" && (
         <PayrollPayItemsTab
@@ -2354,6 +2387,7 @@ export default function PayrollDashboard() {
         </div>
       )}
 
+      <Suspense fallback={partLoader}>
       {tab === "files" && (
         <PayrollFilesTab
           periodLabel={periodLabel}
@@ -2364,6 +2398,8 @@ export default function PayrollDashboard() {
           onGoToRun={() => setTab("run")}
         />
       )}
+
+      </Suspense>
 
       {tab === "history" && (
         <PayrollHistoryTab
@@ -2504,22 +2540,23 @@ export default function PayrollDashboard() {
         </div>
       )}
 
-      <P9FormGenerator
-        isOpen={showP9Modal}
+      <Suspense fallback={popupLoader}>
+      {showP9Modal && <P9FormGenerator
+        isOpen
         onClose={() => setShowP9Modal(false)}
         // the P9 is Kenya's tax card
         records={payrollRecords.filter((r: any) => payslipCountry(r) === "Kenya").map((r: any) => localPayslip(r))}
         companyInfo={companyInfo}
-      />
+      />}
 
-      <ExportModal
-        isOpen={showExportModal}
+      {showExportModal && <ExportModal
+        isOpen
         onClose={() => setShowExportModal(false)}
         records={finalFilteredRecords}
         periodLabel={periodLabel}
         companyName={companyInfo?.company_name}
-      />
-
+      />}
+      </Suspense>
 
       {demoPayEnabled && (
         <DemoPayAllDialog
@@ -2532,6 +2569,7 @@ export default function PayrollDashboard() {
         />
       )}
 
+      <Suspense fallback={popupLoader}>
       {showMissingDetails && (
         <MissingPayrollDetailsModal
           employees={stillEmployed}
@@ -2547,6 +2585,8 @@ export default function PayrollDashboard() {
         />
       )}
 
+      </Suspense>
+
       {showStatutorySettings && (
         <StatutoryRatesModal
           country={showStatutorySettings}
@@ -2560,6 +2600,7 @@ export default function PayrollDashboard() {
       )}
 
       {/* NEW: Render Bulk Upload Modal */}
+      <Suspense fallback={popupLoader}>
       {showBulkUploadModal && (
         <BulkSalaryHistoryUpload
           onClose={() => setShowBulkUploadModal(false)}
@@ -2568,6 +2609,7 @@ export default function PayrollDashboard() {
           }}
         />
       )}
+      </Suspense>
     </div>
   );
 }
