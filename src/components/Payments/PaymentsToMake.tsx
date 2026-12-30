@@ -33,6 +33,7 @@ import {
   type Requisition,
   type RequisitionStatus,
 } from '../../lib/paymentsApi';
+import { figureOnceLoaded, labelWithCount } from '../../lib/loadedFigures';
 
 // Payments to make (FIG-1209): what HR approved, for finance to pay. The app can't move money yet, so finance pays
 // each item outside it (bank, M-Pesa, another app, cash, cheque) and records how, with the reference; recording it
@@ -106,6 +107,8 @@ export default function PaymentsToMake() {
   const [requisitions, setRequisitions] = useState<Requisition[]>([]);
   const [chains, setChains] = useState<Record<string, Chain>>({});
   const [loading, setLoading] = useState(true);
+  // the figures are known once a load has worked; a refresh keeps the old ones
+  const [loaded, setLoaded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [recording, setRecording] = useState<PaymentRequest | null>(null);
@@ -125,6 +128,7 @@ export default function PaymentsToMake() {
       setPayments(p);
       setRequisitions(r);
       setPayees(who);
+      setLoaded(true);
       setChains(await loadApprovalChains('requisition', r.filter((x) => x.status === 'pending').map((x) => x.id)).catch(() => ({})));
     } catch (error) {
       console.error('Error loading payments:', error);
@@ -278,12 +282,12 @@ export default function PaymentsToMake() {
       <div className="grid gap-3 sm:grid-cols-3">
         {canPay ? (
           <>
-            <StatCard label="Waiting to be paid" value={String(toPay.length)} icon={<Hourglass className="w-4 h-4" />} tint="orange" />
-            <StatCard label="Total to pay" value={formatKsh(toPay.reduce((s, p) => s + p.amount, 0))} icon={<Wallet className="w-4 h-4" />} />
-            <StatCard label="Paid this month" value={formatKsh(paidThisMonth)} icon={<CheckCircle2 className="w-4 h-4" />} tint="info" />
+            <StatCard label="Waiting to be paid" value={figureOnceLoaded(loaded, String(toPay.length))} icon={<Hourglass className="w-4 h-4" />} tint="orange" />
+            <StatCard label="Total to pay" value={figureOnceLoaded(loaded, formatKsh(toPay.reduce((s, p) => s + p.amount, 0)))} icon={<Wallet className="w-4 h-4" />} />
+            <StatCard label="Paid this month" value={figureOnceLoaded(loaded, formatKsh(paidThisMonth))} icon={<CheckCircle2 className="w-4 h-4" />} tint="info" />
           </>
         ) : (
-          <StatCard label="Requisitions waiting" value={String(waitingRequisitions.length)} icon={<Hourglass className="w-4 h-4" />} tint="orange" />
+          <StatCard label="Requisitions waiting" value={figureOnceLoaded(loaded, String(waitingRequisitions.length))} icon={<Hourglass className="w-4 h-4" />} tint="orange" />
         )}
       </div>
 
@@ -293,8 +297,8 @@ export default function PaymentsToMake() {
           items={[
             ...(canPay
               ? [
-                  { id: 'to_pay', label: `To pay (${toPay.length})` },
-                  { id: 'paid', label: `Paid (${paid.length})` },
+                  { id: 'to_pay', label: labelWithCount(loaded, 'To pay', toPay.length) },
+                  { id: 'paid', label: labelWithCount(loaded, 'Paid', paid.length) },
                 ]
               : []),
             { id: 'requisitions', label: `Requisitions${waitingRequisitions.length ? ` (${waitingRequisitions.length} waiting)` : ''}` },

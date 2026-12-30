@@ -106,7 +106,7 @@ describe('the register', () => {
     const tz = groups[1];
     const at = (col: string) => tz.lines[0].amounts[tz.columns.indexOf(col) - 3];
     const t = byCountry('Tanzania');
-    expect([at('Basic pay'), at('PAYE'), at('NSSF'), at('Gross pay'), at('Net pay'), at('NSSF (employer)'), at('WCF (employer)')]).toEqual([
+    expect([at('Basic pay'), at('PAYE'), at('NSSF'), at('Pay after deductions'), at('Net pay'), at('NSSF (employer)'), at('WCF (employer)')]).toEqual([
       t.gross_pay, t.paye_tax, t.nssf_deduction, t.net_pay, t.net_pay, t.employer_nssf, t.wcf_levy,
     ]);
   });

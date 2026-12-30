@@ -296,7 +296,7 @@ const ManagerAssignment = () => {
                             </div>
                         </div>
                         <div className="text-[11px] text-muted-foreground mb-2.5">
-                            Showing {filteredEmployees.length} employees
+                            {loading ? 'Loading employees' : `Showing ${filteredEmployees.length} employees`}
                         </div>
 
                         <div className="flex-1 overflow-y-auto">

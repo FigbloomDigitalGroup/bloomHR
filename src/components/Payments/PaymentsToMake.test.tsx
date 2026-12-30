@@ -189,3 +189,16 @@ describe('HR: requisitions', () => {
     );
   });
 });
+
+describe('before the payments have loaded', () => {
+  it('shows no counts or sums, then the real ones', async () => {
+    let finish: (payments: typeof PAYMENTS) => void = () => undefined;
+    mocked.loadPayments.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<MemoryRouter><PaymentsToMake /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: 'To pay' })).toBeTruthy();
+    expect(screen.getAllByText('–').length).toBe(3);
+    finish(PAYMENTS);
+    expect(await screen.findByRole('button', { name: 'To pay (2)' })).toBeTruthy();
+    expect(screen.queryByText('–')).toBeNull();
+  });
+});

@@ -11,8 +11,8 @@ import { afterDeductionsOf, reimbursementNamesFor, reimbursementOf } from './rei
 // workers paid by work on it, the settlement columns too (FIG-812).
 //
 // In finance's names, as on the payroll page (Oct 28): the pay before deductions is Basic pay (the payslip's gross pay;
-// Basic salary is the salary alone), Gross pay is what is left after deductions, then the reimbursements typed in on
-// the payroll page (per diem, mileage...), and Net pay is Gross pay plus them. "No." is the employee number.
+// Basic salary is the salary alone), Pay after deductions is what is left (called Gross pay until Dec 30, which read as the pay before them), then the reimbursements typed in on
+// the payroll page (per diem, mileage...), and Net pay is that plus them. "No." is the employee number.
 
 /** The figures of one payslip row the register prints (the payroll page's records have these fields). */
 export interface PayrollRegisterRow {
@@ -157,10 +157,10 @@ function tanzaniaRegister(rows: PayrollRegisterRow[]) {
 export function registerFigures(rows: PayrollRegisterRow[], country = 'Kenya') {
   const base = country === 'Tanzania' ? tanzaniaRegister(rows) : country === 'Uganda' ? ugandaRegister(rows) : kenyaRegister(rows);
   const renamed = base.columns.map((c) => (c === 'Basic' ? 'Basic salary' : c === 'Gross pay' ? 'Basic pay' : c));
-  // Gross pay (after deductions) and the reimbursements go just before Net pay
+  // Pay after deductions and the reimbursements go just before Net pay
   const names = reimbursementNamesFor([], rows);
   const at = renamed.indexOf('Net pay');
-  const columns: readonly string[] = [...renamed.slice(0, at), 'Gross pay', ...names, ...renamed.slice(at)];
+  const columns: readonly string[] = [...renamed.slice(0, at), 'Pay after deductions', ...names, ...renamed.slice(at)];
   const lines = base.lines.map((l, i) => {
     const r = rows[i];
     const added = [afterDeductionsOf(r), ...names.map((n) => reimbursementOf(r, n))];
@@ -265,7 +265,7 @@ export function payrollRegisterPdf(rows: PayrollRegisterRow[], { periodLabel, co
       body: lines.map((l) => [l.number, l.name, l.department, ...l.amounts.map(money)]),
       foot: [['', several ? `${g.country} total (${currencySymbol(g.currency)})` : 'Total', '', ...totals.map(money)]],
       showFoot: 'lastPage',
-      // (the plain register is REGISTER_COLUMNS with Gross pay after deductions; anything wider is set smaller)
+      // (the plain register is REGISTER_COLUMNS with Pay after deductions; anything wider is set smaller)
       styles: { fontSize: columns.length > REGISTER_COLUMNS.length + 1 ? 6 : 7, cellPadding: columns.length > REGISTER_COLUMNS.length + 1 ? 2 : 3 },
       headStyles: { fillColor: [31, 41, 55] },
       footStyles: { fillColor: [243, 244, 246], textColor: [17, 24, 39], fontStyle: 'bold' },

@@ -11,6 +11,7 @@ import { approveAdvance, declineAdvance, loadAdvanceQueue } from '../../lib/sala
 import { LoaderBlock } from '../UI/FigbloomLoader';
 import ApprovalChain from '../Approvals/ApprovalChain';
 import { decideApproval, loadApprovalChains, type ApprovalChain as Chain } from '../../lib/approvals';
+import { labelWithCount } from '../../lib/loadedFigures';
 
 // The approver's queue for salary advances: approve or decline what is pending, then follow it to paid.
 //
@@ -43,6 +44,8 @@ export default function AdvanceQueue({ canDecide, onChanged }: AdvanceQueueProps
   const [rows, setRows] = useState<AdvanceRow[]>([]);
   const [chains, setChains] = useState<Record<string, Chain>>({});
   const [loading, setLoading] = useState(true);
+  // the figures are known once a load has worked; a refresh keeps the old ones
+  const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<QueueTab>('pending');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [declining, setDeclining] = useState<AdvanceRow | null>(null);
@@ -55,6 +58,7 @@ export default function AdvanceQueue({ canDecide, onChanged }: AdvanceQueueProps
     try {
       const data = await loadAdvanceQueue();
       setRows(data);
+      setLoaded(true);
       const pending = data.filter((r) => queueTab(r) === 'pending' && r.id).map((r) => r.id!);
       setChains(await loadApprovalChains('salary_advance', pending).catch(() => ({})));
     } catch (error) {
@@ -111,7 +115,7 @@ export default function AdvanceQueue({ canDecide, onChanged }: AdvanceQueueProps
       <div className="flex flex-wrap items-center justify-between gap-3">
         <TabBar
           variant="pill"
-          items={TABS.map((t) => ({ id: t.id, label: `${t.label} (${byTab[t.id].length})` }))}
+          items={TABS.map((t) => ({ id: t.id, label: labelWithCount(loaded, t.label, byTab[t.id].length) }))}
           activeId={tab}
           onChange={(id) => setTab(id as QueueTab)}
         />

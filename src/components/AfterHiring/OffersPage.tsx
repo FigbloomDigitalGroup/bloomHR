@@ -40,6 +40,7 @@ import {
 } from '../../lib/offers';
 
 import { confirmDialog } from '../../lib/confirmDialog';
+import { labelWithCount } from '../../lib/loadedFigures';
 // Offers (FIG-831): HR (Employees or Recruitment) writes offers to candidates, sends them by email with a private
 // link, and sees each answer. An accepted offer becomes an employee with "Add as employee". Opened from the sidebar,
 // the Onboarding page, or with ?application=<id>&name=&email=&job= to start an offer from a job application.
@@ -255,6 +256,8 @@ type Filter = 'all' | (typeof OFFER_STATUSES)[number];
 export default function OffersPage() {
   const [params, setParams] = useSearchParams();
   const [offers, setOffers] = useState<Offer[] | null>(null);
+  // the counts are known once a load has worked
+  const [loaded, setLoaded] = useState(false);
   const [templates, setTemplates] = useState<OfferTemplate[]>([]);
   const [groups, setGroups] = useState<OfferJobGroup[]>([]);
   const [branding, setBranding] = useState<LetterBranding>({ name: 'Your company' });
@@ -268,7 +271,10 @@ export default function OffersPage() {
   const [sender, setSender] = useState<LetterSender>({ name: '', title: '' });
 
   const load = useCallback(() => {
-    loadOffers().then(setOffers, (err) => {
+    loadOffers().then((rows) => {
+      setOffers(rows);
+      setLoaded(true);
+    }, (err) => {
       setOffers([]);
       toast.error((err as Error).message);
     });
@@ -325,7 +331,7 @@ export default function OffersPage() {
   };
 
   const viewed = offers?.find((o) => o.id === viewing) ?? null;
-  const tabs = [{ id: 'all', label: `All (${counts.all})` }, ...OFFER_STATUSES.map((s) => ({ id: s, label: `${OFFER_STATUS_LABELS[s]} (${counts[s] ?? 0})` }))];
+  const tabs = [{ id: 'all', label: labelWithCount(loaded, 'All', counts.all) }, ...OFFER_STATUSES.map((s) => ({ id: s, label: labelWithCount(loaded, OFFER_STATUS_LABELS[s], counts[s] ?? 0) }))];
 
   return (
     <div className="p-4 sm:p-6 space-y-4">

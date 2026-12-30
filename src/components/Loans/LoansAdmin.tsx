@@ -49,6 +49,7 @@ import {
 } from '../../lib/loansApi';
 import type { LoanInstalment, LoanRepayment } from '../../lib/loans';
 import { LoaderBlock } from '../UI/FigbloomLoader';
+import { figureOnceLoaded, labelWithCount } from '../../lib/loadedFigures';
 
 // HR's loans page: decide on requests, set up a loan for an employee, send it to finance to pay out, and follow
 // each loan's schedule and balance. Payroll takes the instalments once a loan is marked disbursed.
@@ -177,6 +178,8 @@ export default function LoansAdmin() {
   const [settings, setSettings] = useState<LoanSettings>(DEFAULT_LOAN_SETTINGS);
   const [products, setProducts] = useState<LoanProduct[]>([]);
   const [loading, setLoading] = useState(true);
+  // the figures are known once a load has worked; a refresh keeps the old ones
+  const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>('requests');
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -198,9 +201,10 @@ export default function LoansAdmin() {
       setSettings(s);
       setProducts(p);
       setChains(await loadApprovalChains('loan', all.filter((l) => l.status === 'requested').map((l) => l.id)).catch(() => ({})));
-      const loaded = await loadSchedules(all.filter((l) => ['approved', 'disbursed', 'repaying', 'completed'].includes(l.status)).map((l) => l.id));
-      setSchedules(loaded.schedules);
-      setRepayments(loaded.repayments);
+      const plans = await loadSchedules(all.filter((l) => ['approved', 'disbursed', 'repaying', 'completed'].includes(l.status)).map((l) => l.id));
+      setSchedules(plans.schedules);
+      setRepayments(plans.repayments);
+      setLoaded(true);
       // every loan's form, requests included: the borrower, witness and guarantor sign from the request on (20261118600000)
       setForms(await loadLoanForms(all.filter((l) => !['rejected', 'cancelled'].includes(l.status)).map((l) => l.id)).catch(() => ({})));
       const liveIds = all.filter((l) => !['rejected', 'cancelled'].includes(l.status)).map((l) => l.id);
@@ -415,19 +419,19 @@ export default function LoansAdmin() {
       />
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <StatCard label="Waiting for approval" value={String(byTab.requests.length)} icon={<Hourglass className="w-4 h-4" />} tint="orange" />
-        <StatCard label="Owed on active loans" value={formatKsh(outstanding)} icon={<Wallet className="w-4 h-4" />} />
-        <StatCard label={`Due in ${periodLabel(currentPeriod())}`} value={formatKsh(thisMonth)} icon={<CalendarClock className="w-4 h-4" />} tint="info" />
+        <StatCard label="Waiting for approval" value={figureOnceLoaded(loaded, String(byTab.requests.length))} icon={<Hourglass className="w-4 h-4" />} tint="orange" />
+        <StatCard label="Owed on active loans" value={figureOnceLoaded(loaded, formatKsh(outstanding))} icon={<Wallet className="w-4 h-4" />} />
+        <StatCard label={`Due in ${periodLabel(currentPeriod())}`} value={figureOnceLoaded(loaded, formatKsh(thisMonth))} icon={<CalendarClock className="w-4 h-4" />} tint="info" />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <TabBar
           variant="pill"
           items={[
-            { id: 'requests', label: `Requests (${byTab.requests.length})` },
-            { id: 'approved', label: `To pay out (${byTab.approved.length})` },
-            { id: 'active', label: `Repaying (${byTab.active.length})` },
-            { id: 'closed', label: `Closed (${byTab.closed.length})` },
+            { id: 'requests', label: labelWithCount(loaded, 'Requests', byTab.requests.length) },
+            { id: 'approved', label: labelWithCount(loaded, 'To pay out', byTab.approved.length) },
+            { id: 'active', label: labelWithCount(loaded, 'Repaying', byTab.active.length) },
+            { id: 'closed', label: labelWithCount(loaded, 'Closed', byTab.closed.length) },
             { id: 'settings', label: 'Settings' },
           ]}
           activeId={tab}

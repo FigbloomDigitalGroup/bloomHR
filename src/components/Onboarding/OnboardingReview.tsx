@@ -30,6 +30,7 @@ import {
 } from '../../lib/onboarding';
 import { ONBOARDING_STATUSES, type OnboardingStatus } from '../../lib/onboardingValidation';
 import FigbloomLoader from '../UI/FigbloomLoader';
+import { labelWithCount } from '../../lib/loadedFigures';
 
 // HR's onboarding page: where every employee is, what each still needs, inviting them, and reviewing what they
 // submitted (approve, or send back with a comment). Only approved employees are paid. Approving needs the company's
@@ -217,6 +218,8 @@ type Filter = 'all' | 'followups' | OnboardingStatus;
 
 export default function OnboardingReview() {
   const [rows, setRows] = useState<OverviewRow[] | null>(null);
+  // the counts are known once a load has worked
+  const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<Filter>('submitted');
   const [search, setSearch] = useState('');
   const [reviewing, setReviewing] = useState<OverviewRow | null>(null);
@@ -229,7 +232,10 @@ export default function OnboardingReview() {
   const navigate = useNavigate();
 
   const load = useCallback(() => {
-    loadOnboardingOverview().then(setRows, (err) => {
+    loadOnboardingOverview().then((overview) => {
+      setRows(overview);
+      setLoaded(true);
+    }, (err) => {
       setRows([]);
       toast.error(errorMessage(err, 'Could not load onboarding.'));
     });
@@ -268,9 +274,9 @@ export default function OnboardingReview() {
 
   const withFollowUps = (rows ?? []).filter((r) => r.followups.length > 0).length;
   const tabs = [
-    { id: 'all', label: `All (${counts.all})` },
-    ...ONBOARDING_STATUSES.map((s) => ({ id: s, label: `${STATUS_LABELS[s]} (${counts[s] ?? 0})` })),
-    { id: 'followups', label: `Still to provide (${withFollowUps})` },
+    { id: 'all', label: labelWithCount(loaded, 'All', counts.all) },
+    ...ONBOARDING_STATUSES.map((s) => ({ id: s, label: labelWithCount(loaded, STATUS_LABELS[s], counts[s] ?? 0) })),
+    { id: 'followups', label: labelWithCount(loaded, 'Still to provide', withFollowUps) },
   ];
 
   return (

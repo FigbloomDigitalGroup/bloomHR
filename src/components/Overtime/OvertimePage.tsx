@@ -7,6 +7,7 @@ import OvertimeWeekGrid from './OvertimeWeekGrid';
 import OvertimeWaiting from './OvertimeWaiting';
 import OvertimeMonthTotals from './OvertimeMonthTotals';
 import OvertimeSettingsCard from './OvertimeSettingsCard';
+import { labelWithCount } from '../../lib/loadedFigures';
 
 // Overtime (FIG-889): supervisors and payroll record overtime hours per day, approve what employees ask for in the
 // staff portal, and see the month's totals; payroll uploads a spreadsheet and sees what it pays. Approved overtime goes
@@ -23,6 +24,8 @@ export default function OvertimePage() {
   const [people, setPeople] = useState<OvertimePerson[]>([]);
   const [waiting, setWaiting] = useState<OvertimeEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  // the figures are known once a load has worked; a refresh keeps the old ones
+  const [loaded, setLoaded] = useState(false);
   const [version, setVersion] = useState(0);
 
   const reload = useCallback(async () => {
@@ -32,6 +35,7 @@ export default function OvertimePage() {
       // their own requests wait for someone else
       const mine = new Set(p.map((x) => x.employee_number));
       setWaiting(w.filter((e) => mine.has(e.employee_number)));
+      setLoaded(true);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -50,10 +54,10 @@ export default function OvertimePage() {
 
   const tabs = useMemo(() => [
     { id: 'week', label: 'Record hours' },
-    { id: 'waiting', label: `Waiting for approval (${waiting.length})` },
+    { id: 'waiting', label: labelWithCount(loaded, 'Waiting for approval', waiting.length) },
     { id: 'month', label: 'Month totals' },
     ...(canSeePay ? [{ id: 'settings', label: 'Settings' }] : []),
-  ], [waiting.length, canSeePay]);
+  ], [loaded, waiting.length, canSeePay]);
 
   return (
     <div className="p-4 sm:p-6">
