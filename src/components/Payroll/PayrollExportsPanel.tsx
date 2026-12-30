@@ -9,7 +9,6 @@ import { getRunPayslips, type PayrollRun, type PayrollRunCountry } from '../../l
 import type { EmployeeRecord } from '../../lib/profileCompleteness';
 import { type ExportFile, type Rates, lastDayOf, remittanceTotals, toCsv } from '../../lib/payrollExports';
 import { type CountryFile, type CountryFiles, type RunCountry, filesByCountry } from '../../lib/payroll/multiCountry';
-import { XLSX_TYPE, toXlsx } from '../../lib/xlsxExport';
 import { tanzaniaRemittance } from '../../lib/payroll/countries/tanzania';
 import FigbloomLoader from '../UI/FigbloomLoader';
 
@@ -86,14 +85,22 @@ export async function loadExportFiles(run: PayrollRun, runCountries?: PayrollRun
 
 /**
  * Saves one file as CSV or Excel, named after it and the month (kra-p10-2026-10.csv, kra-p10-2026-10.xlsx); a draft
- * country's ends in -draft (nssf-2026-10-draft.xlsx) so it is never mistaken for the one to file.
+ * country's ends in -draft (nssf-2026-10-draft.xlsx) so it is never mistaken for the one to file. The Excel library is
+ * loaded when a sheet is first asked for.
  */
-const saveFile = (f: ExportFile, name: string, payPeriod: string, format: Format, sheet: string, draft = false) => {
+const saveFile = async (f: ExportFile, name: string, payPeriod: string, format: Format, sheet: string, draft = false) => {
   const base = `${name}-${payPeriod}${draft ? '-draft' : ''}`;
-  return format === 'xlsx'
-    ? saveAs(new Blob([toXlsx(f.headers, f.rows, sheet)], { type: XLSX_TYPE }), `${base}.xlsx`)
-    : saveAs(new Blob([toCsv(f.headers, f.rows)], { type: 'text/csv;charset=utf-8' }), `${base}.csv`);
+  if (format === 'csv') {
+    saveAs(new Blob([toCsv(f.headers, f.rows)], { type: 'text/csv;charset=utf-8' }), `${base}.csv`);
+    return;
+  }
+  const { XLSX_TYPE, toXlsx } = await import('../../lib/xlsxExport');
+  saveAs(new Blob([toXlsx(f.headers, f.rows, sheet)], { type: XLSX_TYPE }), `${base}.xlsx`);
 };
+
+/** A download button's save: says so if the file could not be made. */
+const download = (...args: Parameters<typeof saveFile>) =>
+  saveFile(...args).catch(() => toast.error('The file was not made. Try again.'));
 
 /** The payroll page's P10 button: Kenya's KRA P10 for the month, Kenya's staff only (CSV unless asked). Returns who is missing details. */
 export async function downloadP10(run: PayrollRun, format: Format = 'csv', runCountries?: PayrollRunCountry[] | RunCountry[]) {
@@ -101,7 +108,7 @@ export async function downloadP10(run: PayrollRun, format: Format = 'csv', runCo
   const kenya = files.countries.find((c) => c.country === 'Kenya');
   const p10 = kenya?.status === 'draft' ? undefined : kenya?.returns.find((r) => r.key === 'p10');
   if (!p10) throw new Error('Kenya’s payroll for this month is not approved yet');
-  saveFile(p10.file, 'kra-p10', run.pay_period, format, 'KRA P10');
+  await saveFile(p10.file, 'kra-p10', run.pay_period, format, 'KRA P10');
   return p10.file.problems;
 }
 
@@ -231,13 +238,13 @@ export default function PayrollExportsPanel({ run, runCountries }: { run: Payrol
             {c.returns.map((f) => (
               <FileRow key={f.key} f={f} disabled={false} open={open === `${c.country}:${f.key}`}
                 onToggle={() => setOpen(open === `${c.country}:${f.key}` ? null : `${c.country}:${f.key}`)}
-                onDownload={(format) => saveFile(f.file, f.name, run.pay_period, format, f.label, c.status === 'draft')} />
+                onDownload={(format) => download(f.file, f.name, run.pay_period, format, f.label, c.status === 'draft')} />
             ))}
             {c.payments.length > 0 && <p className="pt-1 text-[10.5px] font-bold uppercase text-subtle">Bulk payments in {c.currency}</p>}
             {c.payments.map((f) => (
               <FileRow key={f.key} f={f} disabled={f.key === 'equity' && !files.debitAccount} open={open === `${c.country}:${f.key}`}
                 onToggle={() => setOpen(open === `${c.country}:${f.key}` ? null : `${c.country}:${f.key}`)}
-                onDownload={(format) => saveFile(f.file, f.name, run.pay_period, format, f.label)}>
+                onDownload={(format) => download(f.file, f.name, run.pay_period, format, f.label)}>
                 {f.key === 'equity' && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     {files.debitAccount && account === null ? (

@@ -7,6 +7,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
+import { loadMpesaStatus, type MpesaStatus } from '../../lib/mpesaStatus';
 import { useUser } from '../ProtectedRoutes/UserContext';
 import { PageHeader, Card, Button, EmptyState } from '../UI';
 
@@ -26,13 +27,21 @@ interface MpesaCallback {
     employee_name?: string;
 }
 
+const STATUS_LABEL: Record<MpesaStatus['state'], string> = {
+    checking: 'Checking M-Pesa...',
+    connected: 'M-Pesa connected',
+    'not-set-up': "M-Pesa isn't set up",
+    unknown: "Couldn't check M-Pesa",
+};
+
 const MpesaZapPortal: React.FC = () => {
     const { user } = useUser();
     const [phoneNumber, setPhoneNumber] = useState('');
     const [amount, setAmount] = useState('');
     const [loading, setLoading] = useState(false);
     const [callbacks, setCallbacks] = useState<MpesaCallback[]>([]);
-    const [autoRefresh, setAutoRefresh] = useState(true);
+    // whether the company has its own M-Pesa set up, and its paybill
+    const [mpesa, setMpesa] = useState<MpesaStatus>({ state: 'checking', paybill: null });
     const [isRefreshing, setIsRefreshing] = useState(false);
 
     // Confirmation State
@@ -113,6 +122,12 @@ const MpesaZapPortal: React.FC = () => {
             employee_name: c.phone_number ? empMap[c.phone_number.replace(/\D/g, '').slice(-9)] : undefined
         }));
     };
+
+    useEffect(() => {
+        let live = true;
+        loadMpesaStatus().then((s) => { if (live) setMpesa(s); });
+        return () => { live = false; };
+    }, []);
 
     useEffect(() => {
         fetchCallbacks();
@@ -208,20 +223,22 @@ const MpesaZapPortal: React.FC = () => {
                 title="M-Pesa Zap Disbursement"
                 subtitle="Instant B2C disbursement portal"
                 actions={
-                    <>
-                        <span
-                            className={`inline-flex items-center gap-1.5 px-3 py-[7px] rounded-pill text-[11.5px] font-bold ${autoRefresh ? 'bg-green-tint text-brand-dark' : 'bg-secondary text-muted-foreground'}`}
-                            role="status"
-                        >
-                            <span className={`w-1.5 h-1.5 rounded-full ${autoRefresh ? 'bg-status-success' : 'bg-subtle'}`} />
-                            {autoRefresh ? 'Stream Active' : 'Stream Paused'}
-                        </span>
-                        <Button variant="secondary" onClick={() => setAutoRefresh(!autoRefresh)}>
-                            {autoRefresh ? 'Pause' : 'Resume'}
-                        </Button>
-                    </>
+                    <span
+                        className={`inline-flex items-center gap-1.5 px-3 py-[7px] rounded-pill text-[11.5px] font-bold ${mpesa.state === 'connected' ? 'bg-green-tint text-brand-dark' : 'bg-secondary text-muted-foreground'}`}
+                        role="status"
+                    >
+                        <span className={`w-1.5 h-1.5 rounded-full ${mpesa.state === 'connected' ? 'bg-status-success' : 'bg-subtle'}`} />
+                        {STATUS_LABEL[mpesa.state]}
+                    </span>
                 }
             />
+
+            {mpesa.state === 'not-set-up' && (
+                <div className="flex items-start gap-2 p-3 mb-[18px] bg-yellow-50 border border-yellow-200 rounded-md text-[12.5px]">
+                    <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={2} />
+                    <span>M-Pesa isn&apos;t set up for your company yet, so payments can&apos;t be sent from here.</span>
+                </div>
+            )}
 
             {/* Summary cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-[18px]">
@@ -232,7 +249,7 @@ const MpesaZapPortal: React.FC = () => {
                     <div>
                         <div className="text-[11px] font-semibold text-muted-foreground">Utility Balance</div>
                         <div className="text-base font-bold text-ink">{utilityBalance}</div>
-                        <div className="text-[10.5px] text-subtle">Paybill: 4084659</div>
+                        {mpesa.paybill && <div className="text-[10.5px] text-subtle">Paybill: {mpesa.paybill}</div>}
                     </div>
                 </Card>
                 <Card className="flex items-center gap-3">
@@ -306,7 +323,7 @@ const MpesaZapPortal: React.FC = () => {
 
                         <Button
                             type="submit"
-                            disabled={loading}
+                            disabled={loading || mpesa.state === 'not-set-up'}
                             className="w-full justify-center !py-2.5 !text-[12.5px] !font-bold"
                             icon={loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" strokeWidth={2} />}
                         >

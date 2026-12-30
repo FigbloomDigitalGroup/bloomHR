@@ -165,6 +165,20 @@ describe('usePermissions', () => {
     await waitFor(() => expect(hook.result.current.userRole).toBe('ADMIN'));
   });
 
+  it('asks once, not once per component, when the browser tab comes back (a SIGNED_IN for everyone)', async () => {
+    loginAs('staff');
+    single.mockResolvedValue({ data: { permissions: ['dashboard'] }, error: null });
+    const hooks = [1, 2, 3, 4, 5].map(() => renderHook(() => usePermissions(), { wrapper }));
+    await waitFor(() => expect(hooks[4].result.current.loading).toBe(false));
+    expect(getUser).toHaveBeenCalledTimes(1);
+
+    single.mockResolvedValue({ data: { permissions: ['dashboard', 'payroll'] }, error: null });
+    onAuthStateChange.mock.calls.forEach(([listener]) => listener('SIGNED_IN'));
+    await waitFor(() => hooks.forEach((h) => expect(h.result.current.hasPermission('payroll')).toBe(true)));
+    expect(getUser).toHaveBeenCalledTimes(2);
+    expect(single).toHaveBeenCalledTimes(2);
+  });
+
   it('stops listening to sign-in changes when the component goes away', async () => {
     loginAs('staff');
     single.mockResolvedValue({ data: { permissions: [] }, error: null });

@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./supabase', () => ({
   supabase: {
-    auth: { getUser: () => Promise.resolve({ data: { user: mocks.user } }) },
+    auth: {
+      getUser: () => Promise.resolve({ data: { user: mocks.user } }),
+      getSession: () => Promise.resolve({ data: { session: mocks.user ? { user: mocks.user } : null } }),
+    },
     from: () => ({
       select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: mocks.row, error: mocks.error }) }) }),
       upsert: (...args: unknown[]) => {

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../../lib/supabase';
 import { Filter } from 'lucide-react';
 import { PageHeader, Button } from '../UI';
 import { SummaryCard } from './components/SummaryCard';
@@ -14,10 +14,6 @@ import RecruitmentPipeline from './pipeline/RecruitmentPipeline';
 import { branches } from './components/constants/branches';
 import { jobPositions } from './components/constants/jobPositions';
 import { LoaderBlock } from '../UI/FigbloomLoader';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-const supabase = createClient(supabaseUrl, supabaseKey);
 
 interface Position {
   id: string | number;

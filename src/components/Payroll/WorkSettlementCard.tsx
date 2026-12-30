@@ -1,10 +1,10 @@
 import { saveAs } from 'file-saver';
 import { Download, Hammer } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { Card } from '../UI';
 import { isSettlementPayslip } from '../../lib/workSettlement';
 import { toCsv, whtFile } from '../../lib/payrollExports';
 import type { EmployeeRecord } from '../../lib/profileCompleteness';
-import { XLSX_TYPE, toXlsx } from '../../lib/xlsxExport';
 
 // The Run tab's summary of the month-end settlement (FIG-812 stage 5): how many on the payroll are paid for work or
 // contract jobs, their work, what payouts already paid during the month, arrears carried forward, and the
@@ -27,10 +27,19 @@ export default function WorkSettlementCard({ payslips, employees, payPeriod, per
   const work = sum(settling, 'work_pay') + sum(settling, 'jobs_pay');
   const carried = sum(settling, 'arrears_carried_forward');
 
-  const download = (format: 'csv' | 'xlsx') =>
-    format === 'xlsx'
-      ? saveAs(new Blob([toXlsx(wht.headers, wht.rows, 'KRA WHT')], { type: XLSX_TYPE }), `kra-wht-${payPeriod}.xlsx`)
-      : saveAs(new Blob([toCsv(wht.headers, wht.rows)], { type: 'text/csv;charset=utf-8' }), `kra-wht-${payPeriod}.csv`);
+  const download = async (format: 'csv' | 'xlsx') => {
+    if (format === 'csv') {
+      saveAs(new Blob([toCsv(wht.headers, wht.rows)], { type: 'text/csv;charset=utf-8' }), `kra-wht-${payPeriod}.csv`);
+      return;
+    }
+    try {
+      // the Excel library is loaded when a sheet is first asked for
+      const { XLSX_TYPE, toXlsx } = await import('../../lib/xlsxExport');
+      saveAs(new Blob([toXlsx(wht.headers, wht.rows, 'KRA WHT')], { type: XLSX_TYPE }), `kra-wht-${payPeriod}.xlsx`);
+    } catch {
+      toast.error('The Excel file was not made. Try again.');
+    }
+  };
 
   return (
     <Card padding="sm" className="!rounded-xl">

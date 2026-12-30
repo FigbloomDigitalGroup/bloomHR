@@ -12,9 +12,12 @@ export interface MyPreferences {
 
 export async function fetchMyPreferences(): Promise<MyPreferences | null> {
   try {
-    const { data: auth } = await supabase.auth.getUser();
-    if (!auth.user) return null;
-    const { data, error } = await supabase.from('user_preferences').select('theme, avatar_url').eq('user_id', auth.user.id).maybeSingle();
+    // whose they are comes from the saved session, without asking the sign-in server: the database gives each person
+    // only their own row
+    const { data: auth } = await supabase.auth.getSession();
+    const user = auth.session?.user;
+    if (!user) return null;
+    const { data, error } = await supabase.from('user_preferences').select('theme, avatar_url').eq('user_id', user.id).maybeSingle();
     if (error) return null;
     return { theme: data?.theme ? sanitizeChoice(data.theme) : null, avatarUrl: data?.avatar_url ?? null };
   } catch {

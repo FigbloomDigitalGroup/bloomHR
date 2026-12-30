@@ -101,7 +101,9 @@ export function usePermissions(): UsePermissionsReturn {
                 // reset (not remove): mounted components must drop the old answer and ask again straight away
                 queryClient.resetQueries({ queryKey: queryKeys.myPermissions });
             } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
-                queryClient.invalidateQueries({ queryKey: queryKeys.myPermissions });
+                // every component using this hook hears the same event: one request answers them all (cancelRefetch
+                // off), instead of each starting it again
+                queryClient.invalidateQueries({ queryKey: queryKeys.myPermissions }, { cancelRefetch: false });
             }
         });
         return () => subscription.unsubscribe();

@@ -22,7 +22,7 @@ vi.mock('jspdf', async (importOriginal) => {
 vi.mock('./supabase', () => ({ supabase: {} }));
 
 import { downloadP9Pdf, P9_COLUMNS } from './p9';
-import { downloadStatementPdf } from './finalDues';
+import { downloadStatementPdf } from './finalDuesPdf';
 
 afterEach(() => {
   saved.length = 0;

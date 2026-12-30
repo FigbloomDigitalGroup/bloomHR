@@ -14,15 +14,11 @@ import {
   ChevronsLeft,
   ChevronsRight
 } from 'lucide-react';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../../lib/supabase';
 import { TownProps } from '../../types/supabase';
 import FigbloomLoader from '../UI/FigbloomLoader';
 import { fetchAllResult } from '../../lib/fetchAll';
 import { groupBy } from '../../lib/utils';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-const supabase = createClient(supabaseUrl, supabaseKey);
 
 // every statutory deduction, newest period first, a page at a time (one request is capped at 1000 rows)
 const loadDeductions = () =>

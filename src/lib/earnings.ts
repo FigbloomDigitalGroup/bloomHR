@@ -1,4 +1,4 @@
-import { parseAmount } from './employeeTemplate';
+import { parseAmount } from './parseAmount';
 import { appliesInPeriod, parsePeriod } from './voluntaryDeductions';
 
 /**

@@ -1,6 +1,5 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import html2pdf from "html2pdf.js";
 import { PayslipDocument } from "./PayrollPayslipModal";
 import { PAYSLIP_PAGEBREAK } from "../../lib/payslipPageBreak";
 import { loadPayslipExtras, type PayslipExtras } from "../../lib/payslipExtras";
@@ -59,6 +58,7 @@ export async function renderPayslipPdf(record: any, companyInfo: any, password?:
     flushSync(() => root.render(<PayslipDocument record={record} companyInfo={companyInfo} extras={details} />));
     const el = host.firstElementChild as HTMLElement;
     await imagesLoaded(el);
+    const { default: html2pdf } = await import("html2pdf.js");
     const blob: Blob = await html2pdf().set(payslipPdfOptions(record, password)).from(el).outputPdf("blob");
     return blob;
   } finally {

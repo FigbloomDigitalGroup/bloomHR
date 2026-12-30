@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
-import { Routes, Route, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from './lib/supabase';
 import { Session } from '@supabase/supabase-js';
 import toast, { Toaster } from 'react-hot-toast';
@@ -43,7 +43,6 @@ const AdminVideoUpload = lazy(() => import('./components/training/Training'));
 const Dashboard = lazy(() => import('./components/Dashboard/Dashboard'));
 const ExpenseModule = lazy(() => import('./components/Epense/Expense'));
 const EmployeeList = lazy(() => import('./components/Employees/EmployeeList'));
-const LoanRequestsAdmin = lazy(() => import('./components/Settings/StaffLoan'));
 const PayrollDashboard = lazy(() => import('./components/Payroll/PayrollDashboard'));
 const PayslipDesignPage = lazy(() => import('./components/Payroll/PayslipDesignPage'));
 const PlatformRatesPage = lazy(() => import('./components/Payroll/PlatformRatesPage'));
@@ -1219,7 +1218,8 @@ function WorkspaceApp() {
                                 {gate('/departments', <Departments />)}
                                 {gate('/invite-people', <InvitePeople callerRole={user.role} />)}
                                 {gate('/employee-added', <SuccessPage />)}
-                                {gate('/loanadmin', <LoanRequestsAdmin />)}
+                                {/* the old loans page's address: Loans (which checks the person's access itself) */}
+                                <Route path="/loanadmin" element={<Navigate to="/loans" replace />} />
                                 {gate('/asset', <AssetManagement />)}
                                 {gate('/asset/scan', <QRScanner />)}
                                 {!isHiddenModule('expenses') && gate('/expenses', <ExpenseModule selectedTown={selectedTown} selectedRegion={selectedRegion} onTownChange={handleTownChange} onRegionChange={handleRegionChange} />)}

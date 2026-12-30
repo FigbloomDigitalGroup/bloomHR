@@ -26,7 +26,6 @@ type SMSPackage = {
 
 type SMSStats = {
   sentThisMonth: number;
-  remaining: number;
   deliveryRate: number;
   failed: number;
   balance: string;
@@ -513,7 +512,6 @@ export function SMSCenter() {
   const [personalizationType, setPersonalizationType] = useState<'none' | 'firstname' | 'fullname'>('none');
   const [smsStats, setSmsStats] = useState<SMSStats>({
     sentThisMonth: 0,
-    remaining: 0,
     deliveryRate: 0,
     failed: 0,
     balance: 'Loading...'
@@ -694,7 +692,7 @@ export function SMSCenter() {
     try {
       const providerBalance = await checkSMSBalance();
       setSmsConnected(providerBalance !== null);
-      const balance = providerBalance ?? 'Not connected yet';
+      const balance = providerBalance ?? 'Not set up';
 
       // Get current month start date
       const now = new Date();
@@ -712,7 +710,6 @@ export function SMSCenter() {
           ...prev,
           balance: balance,
           sentThisMonth: 0,
-          remaining: 0,
           deliveryRate: 0,
           failed: 0
         }));
@@ -725,13 +722,8 @@ export function SMSCenter() {
       const totalCount = sentCount + failedCount;
       const deliveryRate = totalCount > 0 ? ((sentCount / totalCount) * 100).toFixed(1) : 0;
 
-      // Calculate remaining (you can adjust this based on your package)
-      const packageLimit = 30000; // Default package limit
-      const remaining = Math.max(0, packageLimit - sentCount);
-
       setSmsStats({
         sentThisMonth: sentCount,
-        remaining: remaining,
         deliveryRate: parseFloat(deliveryRate.toString()),
         failed: failedCount,
         balance: balance
@@ -1311,7 +1303,8 @@ export function SMSCenter() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {[
           { label: 'Sent This Month', value: smsStats.sentThisMonth.toLocaleString() },
-          { label: 'Remaining SMS', value: smsStats.remaining.toLocaleString() },
+          // what the SMS provider says is left; "Not set up" while SMS isn't connected
+          { label: 'SMS Balance', value: smsStats.balance },
           { label: 'Delivery Rate', value: `${smsStats.deliveryRate}%` },
           { label: 'Failed SMS', value: String(smsStats.failed) },
         ].map((tile) => (

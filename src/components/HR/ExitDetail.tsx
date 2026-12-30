@@ -5,7 +5,8 @@ import { Button, Card, StatusPill, type StatusTone } from '../UI';
 import { formatDay, parseDay } from '../../lib/contract';
 import { openPrivateFile } from '../../lib/privateFiles';
 import { confirmDialog } from '../../lib/confirmDialog';
-import { downloadStatementCsv, downloadStatementPdf, duesTotals, money, periodOf, statementPdfBlob, type FinalDuesLine } from '../../lib/finalDues';
+import { downloadStatementCsv, duesTotals, money, periodOf, type FinalDuesLine } from '../../lib/finalDues';
+import { downloadStatementPdf, statementPdfBlob } from '../../lib/finalDuesPdf';
 import { archiveDocument, loadDocumentsFor, openGeneratedDocument, type GeneratedDocument } from '../../lib/generatedDocuments';
 import {
   DEFAULT_INTERVIEW_QUESTIONS,

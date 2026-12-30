@@ -135,7 +135,7 @@ export default function Sidebar({ user, isCollapsed, onToggle, onLogout, isMobil
   // new mail on "Email Portal" (FIG-1205): only for the My mailbox module with a connected mailbox
   const mailboxUnread = useMailboxUnread(!permissionsLoading && hasPermission('mailbox'), user?.email);
   // advances, loans, expenses and payments waiting on this person (their approval step, or finance's payments)
-  const moneyBadges = useMoneyBadges(user?.email, !permissionsLoading && hasPermission('payments'));
+  const moneyBadges = useMoneyBadges(permissionsLoading ? undefined : user?.email, hasPermission('payments'));
   // missed scans, exits, onboarding reviews and overtime waiting on this person, for the items they may act on
   const workBadges = useWorkBadges(user?.email, {
     attendance: !permissionsLoading && hasAnyPermission(['employees', 'hr-lifecycle', 'team-work']),
@@ -175,6 +175,8 @@ export default function Sidebar({ user, isCollapsed, onToggle, onLogout, isMobil
       setPendingLeaveCount(0);
       return;
     }
+    // whose leave to count depends on the role: wait for it rather than count twice
+    if (permissionsLoading) return;
 
     const fetchPendingLeaveCount = async () => {
       try {
@@ -252,7 +254,7 @@ export default function Sidebar({ user, isCollapsed, onToggle, onLogout, isMobil
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user?.email, seesAllLeave]);
+  }, [user?.email, seesAllLeave, permissionsLoading]);
 
   const sidebarVariants: Variants = {
     expanded: {

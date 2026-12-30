@@ -1,6 +1,6 @@
 import React from "react";
 import { Download, ArrowLeft, ArrowRight, X } from "lucide-react";
-import html2pdf from "html2pdf.js";
+import toast from "react-hot-toast";
 import { PAYSLIP_PAGEBREAK } from "../../lib/payslipPageBreak";
 import { PayslipEditBar, type PayslipEditing } from "./PayslipEditModal";
 import { isUsdPayslip } from "../../lib/payroll/usdPay";
@@ -80,7 +80,7 @@ export const PayslipModal = ({
   // the employer block, employee numbers, year to date, run and the company's payslip design (FIG-814)
   const extras = usePayslipExtras(record, companyInfo);
 
-  const handleDownloadPDF = () => {
+  const handleDownloadPDF = async () => {
     const element = document.getElementById("payslip-content");
     const opt = {
       margin: 0.5,
@@ -92,7 +92,13 @@ export const PayslipModal = ({
       pagebreak: PAYSLIP_PAGEBREAK,
     };
 
-    html2pdf().from(element!).set(opt).save();
+    try {
+      // the PDF library is loaded when a PDF is first asked for
+      const { default: html2pdf } = await import("html2pdf.js");
+      await html2pdf().from(element!).set(opt).save();
+    } catch {
+      toast.error("The PDF was not made. Try again.");
+    }
   };
 
   return (
